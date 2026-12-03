@@ -11,7 +11,7 @@ export function DataTable({ children, className, ...props }: DataTableProps) {
 	return (
 		<table
 			className={cn(
-				"w-full border-collapse border-spacing-0 bg-white",
+				"w-full border-collapse  border-spacing-0 bg-white",
 				className
 			)}
 			{...props}
@@ -55,15 +55,15 @@ export function DataTableHeaderCell({
 }: DataTableHeaderCellProps) {
 	return (
 		<th
-			className={cn(
-				"px-[var(--gp-padding-l)] py-[var(--gp-padding-m)] text-left font-[var(--gp-font-text)] text-[14px] leading-[22px] text-[var(--gp-color-text-neutral-tertiary)]",
-				className
-			)}
-			style={{ fontWeight: 400, width: width }}
-			{...props}
-		>
-			{children}
-		</th>
+    className={cn(
+        "px-3 py-[var(--gp-padding-m)] text-left font-[var(--gp-font-text)] text-[14px] leading-[22px] text-[var(--gp-color-text-neutral-tertiary)]",
+        className
+    )}
+    style={{ fontWeight: 400, width }}
+    {...props}
+>
+    {children}
+</th>
 	);
 }
 

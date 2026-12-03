@@ -614,7 +614,7 @@ const _boxesCount = (selectedRestaurant as any)?._count?.boxes ?? selectedRestau
     <div className={`flex flex-col h-full min-h-0 overflow-hidden ${className}`}>
       {/* Sticky Header */}
       <div className="flex-shrink-0">
-        <div className="flex items-center justify-between px-[var(--gp-space-xl)] py-[var(--gp-space-m)]">
+        <div className="flex items-center justify-between px-[24px] py-[var(--gp-space-m)]">
           <div className="flex items-center gap-[8px]">
             <button
               onClick={handleGoBack}
@@ -641,7 +641,7 @@ const _boxesCount = (selectedRestaurant as any)?._count?.boxes ?? selectedRestau
           </Button>
         </div>
 
-        <div className="flex items-center justify-between px-[var(--gp-space-xl)] py-[var(--gp-space-m)]">
+        <div className="flex items-center justify-between px-[24px] py-[var(--gp-space-m)]">
           <div className="flex items-center gap-[var(--gp-space-l)]">
             <div className="relative w-[280px]">
               <SearchInput

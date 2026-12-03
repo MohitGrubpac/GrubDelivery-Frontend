@@ -4,6 +4,7 @@ import CheckBox from "@/components/ui/CheckBox";
 import MultiSelectDropdown from "@/components/ui/MultiSelectDropdown";
 import CustomCheckbox from "@/components/ui/CustomCheckbox";
 import { highlightMatch } from "@/lib/utils/highlightMatch";
+import { EMPLOYEE_SEARCH_MIN_LENGTH } from "../hooks/useEmployeeSearch";
 import type { ApiEmployeeSearchResult } from "@/types/domain/employees";
 
 interface EmployeeToolbarProps {
@@ -49,8 +50,9 @@ export default function EmployeeToolbar({
 }: EmployeeToolbarProps) {
   const [isFocused, setIsFocused] = useState(false);
 
-const showDropdown = isFocused && searchTerm.trim().length >= 3;
-  const shouldShowRoleFilter = showRoleFilter ?? isGrouped;
+  const showDropdown = isFocused && searchTerm.trim().length >= EMPLOYEE_SEARCH_MIN_LENGTH;
+  // With no employees to filter, the role dropdown is useless — don't render it.
+  const shouldShowRoleFilter = (showRoleFilter ?? isGrouped) && totalEntries > 0;
 
   return (
     <div className="flex items-center justify-between w-full">
@@ -66,15 +68,15 @@ const showDropdown = isFocused && searchTerm.trim().length >= 3;
           onFocus={() => setIsFocused(true)}
           onBlur={() => setTimeout(() => setIsFocused(false), 150)}
         />
-        {showDropdown && !isSearching && (
+        {showDropdown && (isSearching || searchError || searchSuggestions.length > 0) && (
           <div className="absolute left-0 right-0 mt-2 overflow-hidden rounded-lg border border-[var(--color-stroke-neutral)] bg-white shadow-lg z-50">
             {searchError ? (
               <div className="px-4 py-3 text-sm text-red-500">
                 Search failed. Please try again.
               </div>
-            ) : searchSuggestions.length === 0 ? (
+            ) : isSearching ? (
               <div className="px-4 py-3 text-sm text-[var(--color-neutral-secondary)]">
-                No employees found
+                Searching...
               </div>
             ) : (
               searchSuggestions.slice(0, 6).map((emp) => (
@@ -113,6 +115,7 @@ const showDropdown = isFocused && searchTerm.trim().length >= 3;
               options={roleOptions}
               selected={selectedRoles}
               setSelected={onRolesChange}
+              closeSignal={searchTerm}
               placeholder="Manager and Driver"
               placeholderColor="!text-[var(--color-neutral-secondary)]"
               hideSearch={true}
