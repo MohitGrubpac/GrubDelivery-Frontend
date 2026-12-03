@@ -3,6 +3,7 @@ import type { EmployeeGroup } from "@/types";
 import type { GroupCollapseTableGroup } from "@/types/ui";
 import type { SuspendedEmployee } from "../types";
 import {
+  filterEmployeeGroupsBySearch,
   filterEmployeesByRole,
   filterAvailableDrivers,
   groupEmployeesByRestaurant,
@@ -29,10 +30,15 @@ export function useEmployeeTableFilters({
 }: UseEmployeeFiltersProps): { filteredGroups: EmployeeGroup[]; totalEntries: number } {
   const filteredGroups = useMemo<EmployeeGroup[]>(() => {
     if (serverFiltered) {
-      return groups;
+      // The server already applies the text query; still narrow the returned
+      // groups so restaurant id / display id matches (which the list endpoint
+      // may not include) are handled and matching restaurant groups stay open.
+      return searchTerm.trim()
+        ? filterEmployeeGroupsBySearch(groups, searchTerm)
+        : groups;
     }
 
-    return groups.map((group) => ({
+    const mapped = groups.map((group) => ({
       ...group,
       items: (() => {
         let items = group.items ?? [];
@@ -48,6 +54,10 @@ export function useEmployeeTableFilters({
         ? "No employees match your search."
         : group.emptyMessage ?? "No employees found.",
     }));
+
+    return searchTerm.trim()
+      ? filterEmployeeGroupsBySearch(mapped, searchTerm)
+      : mapped;
   }, [groups, serverFiltered, searchTerm, selectedRoles, showAvailableDriversOnly]);
 
   const totalEntries = useMemo(

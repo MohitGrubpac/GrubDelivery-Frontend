@@ -6,30 +6,90 @@ export interface FilterableEmployee {
   employeeId: string;
   role: string;
   restaurantName?: string;
+  restaurantId?: string;
+  /** Human-facing restaurant identifier (restaurant client_id). */
+  restaurantClientId?: string;
   email?: string;
   phone?: string;
   isAvailable?: boolean;
   connectedBoxesStatus?: boolean;
 }
 
+/** True when the employee matches a search term by employee or restaurant details. */
+export function employeeMatchesSearch<T extends FilterableEmployee>(
+  employee: T,
+  searchTerm: string
+): boolean {
+  const lowered = searchTerm.trim().toLowerCase();
+  if (!lowered) return true;
+
+  return [
+    employee.name,
+    employee.employeeId,
+    employee.role,
+    employee.restaurantName,
+    employee.restaurantId,
+    employee.restaurantClientId,
+    employee.email,
+    employee.phone,
+  ].some(
+    (value) =>
+      typeof value === "string" && value.toLowerCase().includes(lowered)
+  );
+}
+
 export function filterEmployeesBySearch<T extends FilterableEmployee>(
   employees: T[],
   searchTerm: string
 ): T[] {
-  if (!searchTerm) {
+  if (!searchTerm.trim()) {
     return employees;
   }
 
-  const lowered = searchTerm.toLowerCase();
-  return employees.filter(
-    (employee) =>
-      employee.name.toLowerCase().includes(lowered) ||
-      employee.employeeId.toLowerCase().includes(lowered) ||
-      employee.role.toLowerCase().includes(lowered) ||
-      employee.restaurantName?.toLowerCase().includes(lowered) ||
-      employee.email?.toLowerCase().includes(lowered) ||
-      employee.phone?.toLowerCase().includes(lowered)
+  return employees.filter((employee) =>
+    employeeMatchesSearch(employee, searchTerm)
   );
+}
+
+/**
+ * Filters grouped employees while preserving the group structure. A group whose
+ * name matches the query (e.g. a restaurant group) is kept with all its
+ * employees; otherwise only matching employees inside the group are kept.
+ */
+export function filterEmployeeGroupsBySearch<T extends FilterableEmployee>(
+  groups: GroupCollapseTableGroup<T>[],
+  searchTerm: string
+): GroupCollapseTableGroup<T>[] {
+  const lowered = searchTerm.trim().toLowerCase();
+  if (!lowered) return groups;
+
+  return groups.reduce<GroupCollapseTableGroup<T>[]>((acc, group) => {
+    const groupName = typeof group.name === "string" ? group.name : "";
+    const groupMatches = groupName.toLowerCase().includes(lowered);
+    const allItems = group.items ?? [];
+    const items = groupMatches
+      ? allItems
+      : filterEmployeesBySearch(allItems, searchTerm);
+
+    if (items.length === 0) return acc;
+
+    acc.push({
+      ...group,
+      items,
+      // Client-side filtering can return fewer rows than the server page size.
+      pagination:
+        items === allItems
+          ? group.pagination
+          : {
+              currentPage: 1,
+              pageSize: Math.max(items.length, 1),
+              totalItems: items.length,
+              totalPages: 1,
+            },
+    });
+
+    return acc;
+  }, []);
 }
 
 export function filterEmployeesByRole<T extends FilterableEmployee>(

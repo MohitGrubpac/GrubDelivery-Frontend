@@ -38,7 +38,7 @@ export default function HelpScreen() {
   }
 
   return (
-    <div className="flex flex-col px-6 h-full overflow-hidden">
+    <div className="flex flex-col px-[24px] h-full overflow-hidden">
       {/* Header — always visible */}
       <header className="mb-6 flex-shrink-0">
         <h1 className="text-[length:var(--gp-heading-size-lg)] font-[var(--gp-font-weight-heading)] leading-[var(--gp-heading-line-height-lg)] text-[var(--color-neutral-primary)]">How can we help?</h1>
