@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flattenWrappedGroupRecord } from "@/lib/utils/groupedResponse";
+import { matchesRestaurantQuery } from "../utils/searchUtils";
 import foodService from "@/services/food";
 import type { RestaurantData, RestaurantListParams } from "@/types/domain/restaurants";
 
@@ -8,6 +9,13 @@ interface UseRestaurantSearchReturn {
   isSearching: boolean;
   searchError: string | null;
   reset: () => void;
+}
+
+/** Minimum characters required before the restaurant search request fires. */
+export const RESTAURANT_SEARCH_MIN_LENGTH = 2;
+
+function getIdValue(value: string | null | undefined, query: string): boolean {
+  return !!value && value.toLowerCase().includes(query.trim().toLowerCase());
 }
 
 export function useRestaurantSearch({
@@ -44,18 +52,43 @@ export function useRestaurantSearch({
       }
       const res = await foodService.getRestaurants(params);
       if (requestId !== requestIdRef.current) return;
-      if (res.success && res.data) {
-        let list: RestaurantData[] = [];
-        if (res.data.restaurants) {
-            list = res.data.restaurants;
-        } else if (res.data.groups) {
-          list = flattenWrappedGroupRecord<RestaurantData>(res.data.groups as Record<string, unknown>);
-        }
-        setResults(list);
-      } else {
+      if (!res.success || !res.data) {
         setSearchError(res.error ?? "Search failed");
         setResults([]);
+        return;
       }
+
+      const collect = (data: RestaurantData[] | Record<string, unknown> | undefined): RestaurantData[] => {
+        if (Array.isArray(data)) return data;
+        if (data && typeof data === "object") {
+          return flattenWrappedGroupRecord<RestaurantData>(data as Record<string, unknown>);
+        }
+        return [];
+      };
+
+      let list = collect(res.data.restaurants ?? res.data.groups as any);
+
+      // The list endpoint matches names first. If the query looks like a
+      // restaurant id (or returned nothing), do one broader lookup so search
+      // by internal id / client_id works too.
+      const hasIdMatch = list.some((r) => getIdValue(r.id, q) || getIdValue(r.client_id, q));
+      const idLike = /\d/.test(q);
+      if (list.length === 0 || (idLike && !hasIdMatch)) {
+        const fallbackParams: any = { limit: 500 };
+        if (s && s !== "all") {
+          fallbackParams.status = s;
+        }
+        const fallback = await foodService.getRestaurants(fallbackParams);
+        if (requestId !== requestIdRef.current) return;
+        if (fallback.success && fallback.data) {
+          const all = collect(fallback.data.restaurants ?? fallback.data.groups as any);
+          const matches = all.filter((r) => matchesRestaurantQuery(r, q));
+          const knownIds = new Set(list.map((r) => r.id));
+          list = [...list, ...matches.filter((r) => !knownIds.has(r.id))];
+        }
+      }
+
+      setResults(list);
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
       console.error("[useRestaurantSearch] search error:", err);
@@ -69,12 +102,17 @@ export function useRestaurantSearch({
   useEffect(() => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
 
-    if (!query || !query.trim()) {
+    if (query.trim().length < RESTAURANT_SEARCH_MIN_LENGTH) {
       setResults([]);
       setIsSearching(false);
       setSearchError(null);
       return;
     }
+
+    // Cover the debounce window too, so the dropdown can show "Searching..."
+    // instead of briefly reporting "No restaurants found".
+    setIsSearching(true);
+    setSearchError(null);
 
     const requestId = ++requestIdRef.current;
     timeoutRef.current = setTimeout(() => {
