@@ -42,6 +42,8 @@ export interface Employee {
   added: string;
   restaurantName?: string;
   restaurantId?: string;
+  /** Human-facing restaurant identifier returned by the API (client_id). */
+  restaurantClientId?: string;
   restaurantStatus?: string;
   restaurantAddress?: string;
   restaurantUpdated?: string;
@@ -438,6 +440,7 @@ const connectedBoxesCount = parseCount(e.connected_boxes_count) ?? 0;
     added: e.created_at ? formatDate(e.created_at) : "-",
     restaurantName: e.restaurant?.name,
     restaurantId: e.restaurant?.id,
+    restaurantClientId: e.restaurant?.client_id,
     restaurantStatus: e.restaurant?.status,
     restaurantAddress: e.restaurant
       ? (

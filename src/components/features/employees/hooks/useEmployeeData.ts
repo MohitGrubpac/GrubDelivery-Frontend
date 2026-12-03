@@ -17,12 +17,13 @@ import {
   type ApiEmployeeListFlatResponse,
   type ApiEmployeeListRestaurantsResponse,
   type ApiEmployee,
+  type EmployeeListData,
   type CreateEmployeeBody,
   type UpdateEmployeeBody,
   type ReassignEmployeeBody,
 } from "@/types/domain/employees";
 import { formatDate } from "@/lib/utils/date";
-import { groupEmployeesByRestaurant } from "../utils/filterUtils";
+import { filterEmployeeGroupsBySearch, groupEmployeesByRestaurant } from "../utils/filterUtils";
 import type { EmployeeDropdownsData, ApiEmployeeDropdownsData } from "@/types/domain/employees";
 import type { ApiGrubPac, GrubPacListData } from "@/types/domain/grubpacs";
 import type { SuspendedEmployee } from "../types";
@@ -126,6 +127,88 @@ function normalizeEmployeeMutationError(message: string | null | undefined, fall
   return normalized;
 }
 
+// Fallback grouping by role when the API does not return a boxes-shaped response
+function buildRoleGroups(employees: Employee[]): EmployeeGroup[] {
+  const managers = employees.filter((e) => e.role === "Manager");
+  const drivers = employees.filter((e) => e.role === "Driver");
+  return [
+    {
+      name: "Box Connected",
+      items: drivers,
+      emptyMessage: "Ask drivers to connect to a box to see the list here!",
+    },
+    {
+      name: "Box Disconnected",
+      items: [],
+      emptyMessage: "All drivers are connected to a box at the moment! :)",
+    },
+    {
+      name: "Manager",
+      items: managers,
+      emptyMessage: "You haven't added any managers yet!",
+    },
+  ];
+}
+
+function parseActiveGroups(
+  data: EmployeeListData,
+  groupBy: "boxes" | "restaurants" | null | undefined,
+): EmployeeGroup[] {
+  if (isBoxesGroupedResponse(data)) {
+    return boxesResponseToGroups(data);
+  }
+
+  if (isRestaurantsGroupedResponse(data)) {
+    if (groupBy === "boxes") {
+      // API didn't return boxes shape — extract all employees and group by role
+      const allEmps = flattenWrappedGroupRecord<ApiEmployee>(
+        (data as ApiEmployeeListRestaurantsResponse).groups as Record<string, unknown>,
+      ).map(apiEmployeeToEmployee);
+      return buildRoleGroups(allEmps);
+    }
+    return restaurantsResponseToGroups(data);
+  }
+
+  const flat = data as ApiEmployeeListFlatResponse;
+  const employees = (flat.employees ?? []).map(apiEmployeeToEmployee);
+  return groupBy === "boxes"
+    ? buildRoleGroups(employees)
+    : (groupEmployeesByRestaurant(employees) as EmployeeGroup[]);
+}
+
+function countGroupItems(groups: EmployeeGroup[]): number {
+  return groups.reduce((total, group) => total + (group.items?.length ?? 0), 0);
+}
+
+function isRestaurantIdLikeQuery(query: string): boolean {
+  const normalized = query.trim();
+  return /grb/i.test(normalized) || /rst/i.test(normalized) || /^[#\s]*\d{2,}/.test(normalized);
+}
+
+function hasRestaurantSearchMatch(groups: EmployeeGroup[], query: string): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return false;
+
+  return groups.some((group) =>
+    (group.items ?? []).some(
+      (employee) =>
+        employee.restaurantName?.toLowerCase().includes(normalized) ||
+        employee.restaurantId?.toLowerCase().includes(normalized) ||
+        employee.restaurantClientId?.toLowerCase().includes(normalized),
+    ),
+  );
+}
+
+/**
+ * The employee list endpoint only filters by employee fields. When a query
+ * looks like a restaurant id (or returned no rows at all) fetch the broader
+ * list once so restaurant name / id searches can be resolved client-side.
+ */
+function needsFullListForSearch(groups: EmployeeGroup[], query: string): boolean {
+  if (countGroupItems(groups) === 0) return true;
+  return isRestaurantIdLikeQuery(query) && !hasRestaurantSearchMatch(groups, query);
+}
+
 export function useEmployeeData({
   includeActive = true,
   includeSuspended = true,
@@ -196,29 +279,6 @@ export function useEmployeeData({
 
   const clearError = useCallback(() => setActionError(null), []);
 
-  // Fallback grouping by role when the API does not return a boxes-shaped response
-  function buildRoleGroups(employees: ReturnType<typeof apiEmployeeToEmployee>[]): EmployeeGroup[] {
-    const managers = employees.filter((e) => e.role === "Manager");
-    const drivers = employees.filter((e) => e.role === "Driver");
-    return [
-      {
-        name: "Box Connected",
-        items: drivers,
-        emptyMessage: "Ask drivers to connect to a box to see the list here!",
-      },
-      {
-        name: "Box Disconnected",
-        items: [],
-        emptyMessage: "All drivers are connected to a box at the moment! :)",
-      },
-      {
-        name: "Manager",
-        items: managers,
-        emptyMessage: "You haven't added any managers yet!",
-      },
-    ];
-  }
-
   function extractGrubPacs(data: GrubPacListData): ApiGrubPac[] {
     if (typeof data !== "object" || data === null) return [];
 
@@ -242,54 +302,63 @@ export function useEmployeeData({
   const fetchActive = useCallback(async () => {
     setIsLoading(true);
     try {
-      const params: EmployeeListParams = { 
+      const baseParams: EmployeeListParams = {
         status: "active",
-        limit: activeLimit, 
-        page: activePage 
+        limit: activeLimit,
+        page: activePage,
       };
       if (groupBy) {
-        params.group_by = groupBy as any;
+        baseParams.group_by = groupBy as any;
       }
       if (roles && roles.length > 0) {
-        params.role = roles.length === 1 ? roles[0] : roles;
-      }
-      const trimmedQuery = typeof query === "string" ? query.trim() : "";
-      if (trimmedQuery) {
-        params.query = trimmedQuery;
+        baseParams.role = roles.length === 1 ? roles[0] : roles;
       }
       if (withConnectedBoxes === false) {
-        params.with_connected_boxes = false;
+        baseParams.with_connected_boxes = false;
+      }
+
+      const trimmedQuery = typeof query === "string" ? query.trim() : "";
+      const params: EmployeeListParams = { ...baseParams };
+      if (trimmedQuery) {
+        params.query = trimmedQuery;
       }
 
       const res = await employeeService.getList(params);
 
       if (res.success && res.data) {
-        let parsed: EmployeeGroup[];
-        if (isBoxesGroupedResponse(res.data)) {
-          parsed = boxesResponseToGroups(res.data);
-        } else if (isRestaurantsGroupedResponse(res.data)) {
-          if (groupBy === "boxes") {
-            // API didn't return boxes shape — extract all employees and group by role
-            const allEmps = flattenWrappedGroupRecord<ApiEmployee>(
-              (res.data as ApiEmployeeListRestaurantsResponse).groups as Record<string, unknown>,
-            )
-              .map(apiEmployeeToEmployee);
-            parsed = buildRoleGroups(allEmps);
+        let parsed = parseActiveGroups(res.data, groupBy);
+        let nextCount =
+          (res.data as any).total_count ??
+          (res.data as any).count ??
+          countGroupItems(parsed);
+
+        if (trimmedQuery) {
+          if (needsFullListForSearch(parsed, trimmedQuery)) {
+            // Search by restaurant name / id is not supported by the employee
+            // list endpoint, so fall back to a broader list and filter it here.
+            const fallbackRes = await employeeService.getList({
+              ...baseParams,
+              limit: Math.max(activeLimit, 500),
+              page: 1,
+            });
+
+            if (fallbackRes.success && fallbackRes.data) {
+              parsed = filterEmployeeGroupsBySearch(
+                parseActiveGroups(fallbackRes.data, groupBy),
+                trimmedQuery,
+              );
+              nextCount = countGroupItems(parsed);
+            } else {
+              parsed = filterEmployeeGroupsBySearch(parsed, trimmedQuery);
+              nextCount = countGroupItems(parsed);
+            }
           } else {
-            parsed = restaurantsResponseToGroups(res.data);
-          }
-        } else {
-          const flat = res.data as ApiEmployeeListFlatResponse;
-          const employees = (flat.employees ?? []).map(apiEmployeeToEmployee);
-          if (groupBy === "boxes") {
-            // Flat response for boxes groupBy — group by role as fallback
-            parsed = buildRoleGroups(employees);
-          } else {
-            parsed = groupEmployeesByRestaurant(employees) as EmployeeGroup[];
+            parsed = filterEmployeeGroupsBySearch(parsed, trimmedQuery);
           }
         }
+
         setGroups(parsed);
-        setTotalEntries((res.data as any).total_count ?? (res.data as any).count ?? 0);
+        setTotalEntries(nextCount);
       }
     } catch (err) {
       console.error("[useEmployeeData] fetchActive error:", err);

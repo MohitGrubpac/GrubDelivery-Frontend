@@ -141,6 +141,7 @@ export function useRestaurantGroups({
       if (response.success && response.data) {
         const mapRestaurantData = (r: RestaurantData): Restaurant => ({
           id: r.id,
+          client_id: r.client_id,
           name: r.name,
           address: buildRestaurantAddress(r),
           manager: getManagerName(r.manager),
@@ -286,6 +287,7 @@ export function useRestaurantGroups({
         if (targetGroup) {
           const mappedItems = (targetGroup.array ?? []).map((r: RestaurantData) => ({
             id: r.id,
+            client_id: r.client_id,
             name: r.name,
             address: buildRestaurantAddress(r),
             manager: getManagerName(r.manager),

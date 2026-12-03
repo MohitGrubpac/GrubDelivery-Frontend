@@ -9,6 +9,9 @@ interface UseEmployeeSearchReturn {
   reset: () => void;
 }
 
+/** Minimum characters required before the employee search request fires. */
+export const EMPLOYEE_SEARCH_MIN_LENGTH = 1;
+
 export function useEmployeeSearch({
   query,
   limit = 50,
@@ -62,12 +65,17 @@ export function useEmployeeSearch({
   useEffect(() => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
 
-if (query.trim().length < 3) {
+    if (query.trim().length < EMPLOYEE_SEARCH_MIN_LENGTH) {
       setResults([]);
       setIsSearching(false);
       setSearchError(null);
       return;
     }
+
+    // Flag as searching right away so the UI covers the debounce window too,
+    // instead of flashing "No employees found" before the request even fires.
+    setIsSearching(true);
+    setSearchError(null);
 
     const requestId = ++requestIdRef.current;
     timeoutRef.current = setTimeout(() => {

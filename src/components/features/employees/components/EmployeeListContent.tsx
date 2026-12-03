@@ -37,7 +37,7 @@ import foodService from "@/services/food";
 import employeeService from "@/services/employees";
 import grubpacService from "@/services/grubpacs";
 import { showError, showSuccess } from "@/components/ui/toast";
-import { getContextualErrorMessage } from "@/lib/errors";
+import { getApiErrorMessage, getContextualErrorMessage } from "@/lib/errors";
 import {
   apiEmployeeToEmployee,
   isBoxesGroupedResponse,
@@ -253,6 +253,7 @@ const [mainModalBoxes, setMainModalBoxes] = useState<EmployeeBox[] | undefined>(
   const { filteredGroups, totalEntries } = useEmployeeTableFilters({
     groups,
     serverFiltered: true,
+    searchTerm: debouncedQuery,
   });
 
   const { results: searchSuggestions, isSearching, searchError } = useEmployeeSearch({
@@ -261,7 +262,20 @@ const [mainModalBoxes, setMainModalBoxes] = useState<EmployeeBox[] | undefined>(
     status: "all",
   });
 
-  const displayGroups = filteredGroups;
+  const isSearchActive = debouncedQuery.trim().length > 0;
+
+  // While a search is active only keep groups that actually contain matches,
+  // so the user doesn't have to dig through empty collapsed groups.
+  const displayGroups = useMemo(() => {
+    if (!isSearchActive) return filteredGroups;
+    return filteredGroups.filter((group) => (group.items?.length ?? 0) > 0);
+  }, [filteredGroups, isSearchActive]);
+
+  // Force every result group open during a search so matches are always visible,
+  // regardless of the collapse state the list had before. Once the search is
+  // cleared the previous collapse state (openIndex) takes over again.
+  const displayOpenIndex: number | "all" | null = isSearchActive ? "all" : openIndex;
+
   const displayTotalEntries = totalCountProp ?? totalEntries;
   const displayLoading = isLoading;
 
@@ -653,15 +667,31 @@ const [mainModalBoxes, setMainModalBoxes] = useState<EmployeeBox[] | undefined>(
 
     setGroupedIsSuspending(true);
     try {
-      await foodService.suspendRestaurants({
+      const response = await foodService.suspendRestaurants({
         ids: [selectedGroupedRestaurant.id],
         resource_status: action === "suspend" ? "suspend" : "assign",
         destination_restaurant_id: null,
       });
+
+      if (!response.success) {
+        showError(
+          getApiErrorMessage(
+            response,
+            "Could not suspend restaurant. Please try again.",
+          ),
+        );
+        return;
+      }
+
       showSuccess("Suspended", "Restaurant suspended successfully.");
       setShowGroupedSuspendModal(false);
-    } catch (error: any) {
-      showError(`Failed to suspend: ${error.message}`);
+    } catch (error) {
+      showError(
+        getApiErrorMessage(
+          error,
+          "Could not suspend restaurant. Please try again.",
+        ),
+      );
     } finally {
       setGroupedIsSuspending(false);
     }
@@ -707,14 +737,30 @@ const [mainModalBoxes, setMainModalBoxes] = useState<EmployeeBox[] | undefined>(
     } else if (groupedReassignFlowType === "suspend") {
       setGroupedIsSuspending(true);
       try {
-        await foodService.suspendRestaurants({
+        const response = await foodService.suspendRestaurants({
           ids: [selectedGroupedRestaurant.id],
           resource_status: "assign",
           destination_restaurant_id: targetRestaurant.id,
         });
+
+        if (!response.success) {
+          showError(
+            getApiErrorMessage(
+              response,
+              "Could not suspend restaurant and reassign resources. Please try again.",
+            ),
+          );
+          return;
+        }
+
         showSuccess("Suspended", "Restaurant suspended and resources reassigned.");
-      } catch (error: any) {
-        showError(`Failed to suspend: ${error.message}`);
+      } catch (error) {
+        showError(
+          getApiErrorMessage(
+            error,
+            "Could not suspend restaurant and reassign resources. Please try again.",
+          ),
+        );
       } finally {
         setGroupedIsSuspending(false);
       }
@@ -828,9 +874,13 @@ const [mainModalBoxes, setMainModalBoxes] = useState<EmployeeBox[] | undefined>(
         <div className="flex-1 overflow-y-auto min-h-0 space-y-6 pt-4">
           {displayLoading ? (
             <LoadingDetails entity="employees" />
+          ) : isSearchActive && displayGroups.length === 0 ? (
+            <div className="bg-white border border-[var(--color-stroke-neutral)] rounded-lg px-6 py-4 text-base text-[var(--color-neutral-secondary)]">
+              No employees match your search.
+            </div>
           ) : <GroupCollapseTable
             groups={displayGroups}
-            openIndex={openIndex}
+            openIndex={displayOpenIndex}
             setOpenIndex={setOpenIndex}
             isPageLoading={displayLoading}
             onGroupClick={isGrouped ? (group) => {

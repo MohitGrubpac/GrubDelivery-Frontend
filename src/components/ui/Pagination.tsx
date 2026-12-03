@@ -17,8 +17,8 @@ const Pagination = ({
   const pageEnd = Math.min(startIndex + pageSize, totalItems);
 
   return (
-    <div className={`bg-[#EFF1F0] flex justify-between items-center py-2 px-4 h-[56px] ${className}`}>
-      <span className="text-sm text-[#6B7971]">{`Showing ${pageStart}-${pageEnd}`}</span>
+    <div className={`bg-[#EFF1F0] flex justify-between ml-6 items-center py-2 px-[24px] h-[56px] ${className}`}>
+      <span className="text-sm -ml-6 text-[#6B7971]">{`Showing ${pageStart}-${pageEnd}`}</span>
       <div className="flex gap-3">
         <Button
           variant="neutral"
