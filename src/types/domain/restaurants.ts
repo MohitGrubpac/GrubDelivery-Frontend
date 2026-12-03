@@ -7,6 +7,8 @@ export type RestaurantStatus = "active" | "suspended";
 
 export interface Restaurant {
   id: string;
+  /** Human-facing restaurant identifier returned by the API (client_id). */
+  client_id?: string;
   name: string;
   address: string;
   google_place_id?: string | null;
