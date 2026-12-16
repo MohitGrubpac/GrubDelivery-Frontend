@@ -25,7 +25,7 @@ import grubpacService from "@/services/grubpacs";
 import { showError, showSuccess, showWarning } from "@/components/ui/toast";
 import { getContextualErrorMessage } from "@/lib/errors";
 
-type EmptyStateType = "no-restaurants" | "all-boxes-assigned";
+type EmptyStateType = "no-restaurants" | "all-boxes-assigned" | "no-matches";
 
 interface RestaurantListContentProps {
   groups: RestaurantGroup[];
@@ -47,6 +47,14 @@ interface RestaurantListContentProps {
   onFilterChange?: React.Dispatch<React.SetStateAction<ResourceFilterType[]>>;
   onPageChange?: (group: RestaurantGroup, page: number) => void;
 }
+
+// The service may throw either the raw API response ({ code: 409 }) or an
+// error object ({ status: 409 }), so check both.
+const isConflictError = (error: any): boolean =>
+  error?.status === 409 || error?.code === 409 || error?.response?.status === 409;
+
+const getErrorMessage = (error: any, fallback = "Unknown error"): string =>
+  error?.message || error?.error || fallback;
 
 export default function RestaurantListContent({
   groups,
@@ -263,7 +271,7 @@ export default function RestaurantListContent({
           }
 
           showSuccess("Boxes reassigned successfully!", "");
-          onRefresh?.();
+          await onRefresh?.();
           setResourceModalRefreshToken((prev) => prev + 1);
         } catch (error) {
           showError(
@@ -285,10 +293,10 @@ export default function RestaurantListContent({
             destination_restaurant_id: targetRestaurant.id,
           });
           showSuccess("Suspended", `${ids.length > 1 ? "Restaurants" : `Restaurant ${reassignSourceRestaurant?.name}`} suspended and resources reassigned.`);
-          onRefresh?.();
+          await onRefresh?.();
           setResourceModalRefreshToken((prev) => prev + 1);
         } catch (error: any) {
-          showError(`Failed to suspend: ${error.message}`);
+          showError(`Failed to suspend: ${getErrorMessage(error)}`);
         } finally {
           setIsSuspending(false);
         }
@@ -299,17 +307,18 @@ export default function RestaurantListContent({
           const idsToDelete = actionMenuRestaurant ? [actionMenuRestaurant.id] : Array.from(selectedIds);
           const response = await foodService.deleteRestaurants({
             ids: idsToDelete,
-            destination_restaurant_id: targetRestaurant.id
+            resource_status: "assign", // explicit: move resources to the destination
+            destination_restaurant_id: targetRestaurant.id,
           });
           if (response.success) {
             showSuccess("Deleted", `${idsToDelete.length > 1 ? 'Restaurants' : 'Restaurant'} deleted and resources reassigned.`);
-            onRefresh?.();
+            await onRefresh?.();
             setResourceModalRefreshToken((prev) => prev + 1);
           } else {
             throw new Error(response.error || "Failed to delete");
           }
         } catch (error: any) {
-          showError(`Failed to delete and reassign: ${error.message}`);
+          showError(`Failed to delete and reassign: ${getErrorMessage(error)}`);
         } finally {
           setDeleteLoading(false);
         }
@@ -321,10 +330,10 @@ export default function RestaurantListContent({
             restaurant_ids: ids,
             destination_restaurant_id: targetRestaurant.id
           });
-          
-          onRefresh?.();
+
+          await onRefresh?.();
           setResourceModalRefreshToken((prev) => prev + 1);
-          
+
           // Show alert after successful API response
           if (targetRestaurant.manager) {
             showWarning(
@@ -349,7 +358,7 @@ export default function RestaurantListContent({
           setIsReassigning(false);
         }
       }
-      
+
       setShowReassignModal(false);
       setReassignSourceRestaurant(null);
       setSelectedReassignBoxIds([]);
@@ -365,6 +374,8 @@ export default function RestaurantListContent({
     }
   };
 
+  // First attempt: plain delete. If the restaurant has resources the backend
+  // answers 409, and we send the user to the "manage resources" step.
   const handleDeleteConfirm = async () => {
     const idsToDelete = actionMenuRestaurant ? [actionMenuRestaurant.id] : Array.from(selectedIds);
     if (idsToDelete.length === 0) return;
@@ -373,7 +384,7 @@ export default function RestaurantListContent({
     try {
       const response = await foodService.deleteRestaurants({
         ids: idsToDelete,
-        destination_restaurant_id: null
+        destination_restaurant_id: null,
       });
       if (response.success) {
         showSuccess("Deleted", `${idsToDelete.length > 1 ? 'Restaurants' : 'Restaurant'} deleted successfully.`);
@@ -381,17 +392,17 @@ export default function RestaurantListContent({
         setShowManageResourcesDeleteModal(false);
         setActionMenuRestaurant(null);
         setSelectedIds(new Set());
-        onRefresh?.();
+        await onRefresh?.();
       } else {
         throw response;
       }
     } catch (error: any) {
-      if (error.status === 409) {
+      if (isConflictError(error)) {
         setShowDeleteModal(false);
         setShowManageResourcesDeleteModal(true);
         return;
       }
-      showError(`Failed to delete: ${error.message || error.error || "Unknown error"}`);
+      showError(`Failed to delete: ${getErrorMessage(error)}`);
     } finally {
       setDeleteLoading(false);
     }
@@ -411,11 +422,16 @@ export default function RestaurantListContent({
       return;
     }
 
+    // action === "unassign": delete the restaurant(s) and leave their
+    // boxes/employees unassigned. The backend needs the explicit
+    // resource_status, otherwise destination_restaurant_id: null is treated
+    // as "no destination provided" and it returns 409.
     setDeleteLoading(true);
     try {
       const response = await foodService.deleteRestaurants({
         ids: idsToDelete,
-        destination_restaurant_id: null // unassign
+        resource_status: "unassign",
+        destination_restaurant_id: null,
       });
       if (response.success) {
         showSuccess("Deleted", `${idsToDelete.length > 1 ? 'Restaurants and resources unassigned' : 'Restaurant and resources unassigned'} successfully.`);
@@ -423,12 +439,12 @@ export default function RestaurantListContent({
         setShowManageResourcesDeleteModal(false);
         setActionMenuRestaurant(null);
         setSelectedIds(new Set());
-        onRefresh?.();
+        await onRefresh?.();
       } else {
-        throw new Error(response.error || "Failed to delete");
+        throw response;
       }
     } catch (error: any) {
-      showError(`Failed to delete: ${error.message}`);
+      showError(`Failed to delete: ${getErrorMessage(error)}`);
     } finally {
       setDeleteLoading(false);
     }
@@ -484,11 +500,20 @@ export default function RestaurantListContent({
     [groups],
   );
 
-  const filteredGroups = groups;
+  const filteredGroups = useMemo(
+    () =>
+      searchTerm.trim() !== ""
+        ? groups.map((group) => ({
+            ...group,
+            emptyMessage: "No restaurants match your search.",
+          }))
+        : groups,
+    [groups, searchTerm],
+  );
 
   const selectedRestaurant = useMemo(() => {
     if (selectedIds.size !== 1) return null;
-    
+
     const selectedId = Array.from(selectedIds)[0];
     for (const group of groups) {
       const restaurant = group.items?.find((item) => item.id === selectedId);
@@ -499,7 +524,7 @@ export default function RestaurantListContent({
 
   const selectedRestaurants = useMemo(() => {
     if (selectedIds.size === 0) return [];
-    
+
     const restaurants: Restaurant[] = [];
     for (const group of groups) {
       for (const restaurant of group.items ?? []) {
@@ -513,7 +538,7 @@ export default function RestaurantListContent({
 
   const isWithoutBoxesGroup = useMemo(() => {
     if (selectedIds.size === 0) return false;
-    
+
     for (const group of filteredGroups) {
       if (group.name === "Restaurants without boxes") {
         const hasSelected = group.items?.some(item => selectedIds.has(item.id));
@@ -569,9 +594,9 @@ export default function RestaurantListContent({
           destination_restaurant_id: null, // "unassign" uses null
         });
         showSuccess("Suspended", `${actionMenuRestaurant ? 'Restaurant' : 'Restaurants'} suspended successfully.`);
-        onRefresh?.();
+        await onRefresh?.();
       } catch (error: any) {
-        showError(`Failed to suspend: ${error.message}`);
+        showError(`Failed to suspend: ${getErrorMessage(error)}`);
       } finally {
         setIsSuspending(false);
         setShowSuspendModal(false);
@@ -581,8 +606,8 @@ export default function RestaurantListContent({
     }
   };
 
-  const totalEntries = totalEntriesProp !== undefined 
-    ? totalEntriesProp 
+  const totalEntries = totalEntriesProp !== undefined
+    ? totalEntriesProp
     : groups.reduce(
         (accumulator, group) => accumulator + (group.items?.length ?? 0),
         0,
@@ -593,163 +618,163 @@ export default function RestaurantListContent({
       {(forceListLayout || hasAnyRestaurants || searchTerm !== "" || isLoading || isSearching || selectedResources.length > 0) ? (
         <>
           <div className="flex-shrink-0 space-y-6">
-          <RestaurantListHeader onAddNew={onAddRestaurant} onViewSuspended={onViewSuspended} />
-          <RestaurantListToolbar
-            searchTerm={searchTerm}
-            onSearchChange={onSearchChange || (() => undefined)}
-            onSearchClear={() => onSearchChange?.("")}
-            totalEntries={totalEntries}
-            onFilterClick={() => setShowFilterModal(true)}
-            isFilterModalOpen={showFilterModal}
-            isLoading={isLoading}
-            searchSuggestions={searchSuggestions}
-            isSearching={isSearching}
-            searchError={searchError}
-          />
+            <RestaurantListHeader onAddNew={onAddRestaurant} onViewSuspended={onViewSuspended} />
+            <RestaurantListToolbar
+              searchTerm={searchTerm}
+              onSearchChange={onSearchChange || (() => undefined)}
+              onSearchClear={() => onSearchChange?.("")}
+              totalEntries={totalEntries}
+              onFilterClick={() => setShowFilterModal(true)}
+              isFilterModalOpen={showFilterModal}
+              isLoading={isLoading}
+              searchSuggestions={searchSuggestions}
+              isSearching={isSearching}
+              searchError={searchError}
+            />
           </div>
           <div className="flex-1 overflow-y-auto min-h-0 pt-4 space-y-6">
-          <RestaurantFilterModal
-            open={showFilterModal}
-            onClose={() => {
-              setDraftSelectedResources(selectedResources);
-              setShowFilterModal(false);
-            }}
-            selectedResources={draftSelectedResources}
-            setSelectedResources={setDraftSelectedResources}
-            onFilter={(resources) => {
-              if (onFilterChange) onFilterChange(resources);
-              setShowFilterModal(false);
-            }}
-          />
+            <RestaurantFilterModal
+              open={showFilterModal}
+              onClose={() => {
+                setDraftSelectedResources(selectedResources);
+                setShowFilterModal(false);
+              }}
+              selectedResources={draftSelectedResources}
+              setSelectedResources={setDraftSelectedResources}
+              onFilter={(resources) => {
+                if (onFilterChange) onFilterChange(resources);
+                setShowFilterModal(false);
+              }}
+            />
 
-          <SuspendRestaurantModal
-            open={showSuspendModal}
-            onClose={() => {
-              setShowSuspendModal(false);
-              setActionMenuRestaurant(null);
-            }}
-            onConfirm={handleSuspendConfirm}
-            restaurantName={actionMenuRestaurant?.name || selectedRestaurants[0]?.name || ""}
-            restaurantCount={actionMenuRestaurant ? 1 : selectedRestaurants.length}
-            isWithoutBoxesGroup={isActionMenuFromWithoutBoxes || isWithoutBoxesGroup}
-            hasAssignedResources={
-              actionMenuRestaurant
-                ? ((actionMenuRestaurant.boxes || 0) > 0 || (actionMenuRestaurant.drivers || 0) > 0)
-                : selectedRestaurants.some(r => (r.boxes || 0) > 0 || (r.drivers || 0) > 0)
-            }
-            loading={isSuspending}
-          />
+            <SuspendRestaurantModal
+              open={showSuspendModal}
+              onClose={() => {
+                setShowSuspendModal(false);
+                setActionMenuRestaurant(null);
+              }}
+              onConfirm={handleSuspendConfirm}
+              restaurantName={actionMenuRestaurant?.name || selectedRestaurants[0]?.name || ""}
+              restaurantCount={actionMenuRestaurant ? 1 : selectedRestaurants.length}
+              isWithoutBoxesGroup={isActionMenuFromWithoutBoxes || isWithoutBoxesGroup}
+              hasAssignedResources={
+                actionMenuRestaurant
+                  ? ((actionMenuRestaurant.boxes || 0) > 0 || (actionMenuRestaurant.drivers || 0) > 0)
+                  : selectedRestaurants.some(r => (r.boxes || 0) > 0 || (r.drivers || 0) > 0)
+              }
+              loading={isSuspending}
+            />
 
-          <DeleteRestaurantModal
-            open={showDeleteModal && !showManageResourcesDeleteModal}
-            onClose={() => {
-              setShowDeleteModal(false);
-              setActionMenuRestaurant(null);
-            }}
-            onConfirm={handleDeleteConfirm}
-            onSuspend={handleDeleteToSuspend}
-            onManageResources={handleDeleteToManageResources}
-            restaurantName={actionMenuRestaurant?.name || selectedRestaurants[0]?.name || ""}
-            restaurantCount={actionMenuRestaurant ? 1 : selectedRestaurants.length}
-            hasAssignedResources={
-              actionMenuRestaurant 
-                ? ((actionMenuRestaurant.boxes || 0) > 0 || (actionMenuRestaurant.suspended_boxes || 0) > 0 || (actionMenuRestaurant.drivers || 0) > 0 || !!actionMenuRestaurant.manager)
-                : selectedRestaurants.some(r => (r.boxes || 0) > 0 || (r.suspended_boxes || 0) > 0 || (r.drivers || 0) > 0 || !!r.manager)
-            }
+            <DeleteRestaurantModal
+              open={showDeleteModal && !showManageResourcesDeleteModal}
+              onClose={() => {
+                setShowDeleteModal(false);
+                setActionMenuRestaurant(null);
+              }}
+              onConfirm={handleDeleteConfirm}
+              onSuspend={handleDeleteToSuspend}
+              onManageResources={handleDeleteToManageResources}
+              restaurantName={actionMenuRestaurant?.name || selectedRestaurants[0]?.name || ""}
+              restaurantCount={actionMenuRestaurant ? 1 : selectedRestaurants.length}
+              hasAssignedResources={
+                actionMenuRestaurant
+                  ? ((actionMenuRestaurant.boxes || 0) > 0 || (actionMenuRestaurant.suspended_boxes || 0) > 0 || (actionMenuRestaurant.drivers || 0) > 0 || !!actionMenuRestaurant.manager)
+                  : selectedRestaurants.some(r => (r.boxes || 0) > 0 || (r.suspended_boxes || 0) > 0 || (r.drivers || 0) > 0 || !!r.manager)
+              }
+              isWithoutBoxesGroup={isActionMenuFromWithoutBoxes || isWithoutBoxesGroup}
+              loading={deleteLoading}
+            />
 
-            isWithoutBoxesGroup={isActionMenuFromWithoutBoxes || isWithoutBoxesGroup}
-            loading={deleteLoading}
-          />
+            <ManageResourcesDeleteModal
+              open={showManageResourcesDeleteModal}
+              onClose={() => {
+                setShowManageResourcesDeleteModal(false);
+                setActionMenuRestaurant(null);
+              }}
+              onBack={handleManageResourcesBack}
+              onConfirm={handleManageResourcesDelete}
+              onSuspend={handleDeleteToSuspend}
+              restaurantName={actionMenuRestaurant?.name || selectedRestaurants[0]?.name || ""}
+              restaurantCount={actionMenuRestaurant ? 1 : selectedRestaurants.length}
+              loading={deleteLoading}
+            />
 
-          <ManageResourcesDeleteModal
-            open={showManageResourcesDeleteModal}
-            onClose={() => {
-              setShowManageResourcesDeleteModal(false);
-              setActionMenuRestaurant(null);
-            }}
-            onBack={handleManageResourcesBack}
-            onConfirm={handleManageResourcesDelete}
-            onSuspend={handleDeleteToSuspend}
-            restaurantName={actionMenuRestaurant?.name || selectedRestaurants[0]?.name || ""}
-            restaurantCount={actionMenuRestaurant ? 1 : selectedRestaurants.length}
-            loading={deleteLoading}
-          />
+            <ReassignResourcesModal
+              open={showReassignModal}
+              onClose={() => {
+                setShowReassignModal(false);
+                setReassignSourceRestaurant(null);
+                setSelectedReassignBoxIds([]);
+                setBoxReassignSourceName(null);
+              }}
+              onBack={handleReassignBack}
+              onConfirm={handleReassignConfirm}
+              onFetchRestaurants={handleFetchReassignRestaurants}
+              totalEntries={reassignTotalEntries}
+              restaurants={reassignRestaurants.filter((restaurant) => !selectedIds.has(restaurant.id) && restaurant.id !== reassignSourceRestaurant?.id)}
+              sourceRestaurantName={boxReassignSourceName ?? reassignSourceRestaurant?.name}
+              loading={isReassigning || reassignRestaurantsLoading}
+              pageSize={50}
+            />
 
-          <ReassignResourcesModal
-            open={showReassignModal}
-            onClose={() => {
-              setShowReassignModal(false);
-              setReassignSourceRestaurant(null);
-              setSelectedReassignBoxIds([]);
-              setBoxReassignSourceName(null);
-            }}
-            onBack={handleReassignBack}
-            onConfirm={handleReassignConfirm}
-            onFetchRestaurants={handleFetchReassignRestaurants}
-            totalEntries={reassignTotalEntries}
-            restaurants={reassignRestaurants.filter((restaurant) => !selectedIds.has(restaurant.id) && restaurant.id !== reassignSourceRestaurant?.id)}
-            sourceRestaurantName={boxReassignSourceName ?? reassignSourceRestaurant?.name}
-            loading={isReassigning || reassignRestaurantsLoading}
-            pageSize={50}
-          />
+            <div className={cn("relative min-h-[400px]")}>
+              {isLoading ? (
+                <LoadingDetails entity="restaurants" />
+              ) : (
+                <>
+                  <GroupCollapseTable
+                    groups={filteredGroups}
+                    openIndex={openIndex}
+                    setOpenIndex={setOpenIndex}
+                    isPageLoading={isPageLoading}
+                    renderTable={(group) => (
+                      <RestaurantGroupTable
+                        group={group}
+                        selectedIds={selectedIds}
+                        onRowSelect={handleRowSelect}
+                        onSuspendRestaurant={handleSuspendRestaurant}
+                        onDelete={handleDeleteRestaurant}
+                        onEdit={handleEditRestaurant}
+                        onReassignResources={handleReassignRestaurant}
+                        onRefresh={onRefresh}
+                        resourceRefreshToken={resourceModalRefreshToken}
+                      />
+                    )}
+                    tableContainerClass="bg-white"
+                    restaurantTable
+                    noResultsMessage={searchTerm ? "No restaurants match your search." : "No restaurants found."}
+                    pageSize={pageSize}
+                    onPageChange={onPageChange}
+                  />
+                </>
+              )}
+            </div>
 
-          <div className={cn("relative min-h-[400px]")}>
-            {isLoading ? (
-              <LoadingDetails entity="restaurants" />
-            ) : (
-              <>
-                <GroupCollapseTable
-                  groups={filteredGroups}
-                  openIndex={openIndex}
-                  setOpenIndex={setOpenIndex}
-                  isPageLoading={isPageLoading}
-                  renderTable={(group) => (
-                    <RestaurantGroupTable 
-                      group={group} 
-                      selectedIds={selectedIds}
-                      onRowSelect={handleRowSelect}
-                      onSuspendRestaurant={handleSuspendRestaurant}
-                      onDelete={handleDeleteRestaurant}
-                      onEdit={handleEditRestaurant}
-                      onReassignResources={handleReassignRestaurant}
-                      onRefresh={onRefresh}
-                      resourceRefreshToken={resourceModalRefreshToken}
-                    />
-                  )}
-                  tableContainerClass="bg-white"
-                  restaurantTable
-                  noResultsMessage={searchTerm ? "No restaurants match your search." : "No restaurants found."}
-                  pageSize={pageSize}
-                  onPageChange={onPageChange}
-                />
-              </>
-            )}
+            <TableActionBar
+              selectedCount={selectedIds.size}
+              onClearSelection={handleClearSelection}
+              onReassignRole={handleReassignResources}
+              onSuspend={handleSuspendSelection}
+              onDelete={handleDeleteSelection}
+              reassignLabel="REASSIGN RESOURCES"
+              allowReassign={!isWithoutBoxesGroup && (
+                hasSelectionWithResources ||
+                selectedRestaurants.some((r) => (r.suspended_boxes || 0) > 0)
+              )}
+              allowSuspend={true}
+              allowDelete={true}
+            />
           </div>
-
-          <TableActionBar
-            selectedCount={selectedIds.size}
-            onClearSelection={handleClearSelection}
-            onReassignRole={handleReassignResources}
-            onSuspend={handleSuspendSelection}
-            onDelete={handleDeleteSelection}
-            reassignLabel="REASSIGN RESOURCES"
-            allowReassign={!isWithoutBoxesGroup && (
-              hasSelectionWithResources ||
-              selectedRestaurants.some((r) => (r.suspended_boxes || 0) > 0)
-            )}
-            allowSuspend={true}
-            allowDelete={true}
-          />
-        </div>
         </>
       ) : (
-        <RestaurantListEmptyState 
-          onAddRestaurant={onAddRestaurant} 
+        <RestaurantListEmptyState
+          onAddRestaurant={onAddRestaurant}
           topRight={emptyStateTopRight}
           emptyStateType={emptyStateType}
+          searchTerm={searchTerm}
+          entryCount={totalEntries}
         />
       )}
     </div>
   );
 }
-

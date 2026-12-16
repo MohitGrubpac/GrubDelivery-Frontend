@@ -110,6 +110,7 @@ export interface ReactivateRestaurantRequest {
 export interface DeleteRestaurantRequest {
   ids: string[];
   destination_restaurant_id: string | null;
+  resource_status?: "assign" | "unassign";
 }
 
 export interface AssignEmployeeRequest {

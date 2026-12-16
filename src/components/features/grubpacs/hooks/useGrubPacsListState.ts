@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useGrubPacsData } from "./useGrubPacsData";
 import { useGrubPacsFilters } from "./useGrubPacsFilters";
 import { useGrubPacSearch } from "./useGrubPacSearch";
@@ -144,15 +144,35 @@ export function useGrubPacsListState() {
   }, [filters, isGrouped, showOffline]);
 
   const { groups, grubpacsData, isLoading, isPageLoading, refetch, refetchGroup, totalEntries } = useGrubPacsData(apiParams);
+
+  // Active search: drives the tables and the entries count.
   const {
     results: searchResults,
     isSearching,
     searchError,
+    refetch: refetchActiveSearch,
   } = useGrubPacSearch({
     query: searchTerm,
     limit: 50,
     status: "active",
   });
+
+  // Suspended search: dropdown only. Never feeds the tables or the count.
+  const {
+    results: suspendedSearchResults,
+    isSearching: isSearchingSuspended,
+    refetch: refetchSuspendedSearch,
+  } = useGrubPacSearch({
+    query: searchTerm,
+    limit: 50,
+    status: "suspended",
+  });
+
+  // One awaitable refresh for both searches (used after edit / suspend).
+  const refetchSearch = useCallback(async (): Promise<void> => {
+    await Promise.all([refetchActiveSearch(), refetchSuspendedSearch()]);
+  }, [refetchActiveSearch, refetchSuspendedSearch]);
+
   const { modalState, openModal, closeModal } = useModalState({
     suspend: { open: false, box: null, selectedCount: 0, fromRemoval: false, selectedIds: [] },
     filter: { open: false },
@@ -209,7 +229,8 @@ export function useGrubPacsListState() {
       }))
       .filter((group) => (group.items?.length ?? 0) > 0);
 
-    if (groupedMatches.length === 0 && searchResults.length > 0) {
+    // Don't build the fallback group from stale results while a search is refreshing.
+    if (groupedMatches.length === 0 && searchResults.length > 0 && !isSearching) {
       return [{
         name: "Search results",
         items: searchResults.map((item) => ({
@@ -228,7 +249,7 @@ export function useGrubPacsListState() {
     }
 
     return groupedMatches;
-  }, [groups, hasData, isSearchMode, searchResultIds, searchResults]);
+  }, [groups, hasData, isSearchMode, isSearching, searchResultIds, searchResults]);
 
   const filteredGroups: GrubPacGroup[] = useMemo(
     () => {
@@ -276,6 +297,11 @@ export function useGrubPacsListState() {
     },
     [hasData, searchedGroups, filters]
   );
+
+  const displayedTotalEntries = useMemo(() => {
+    if (!isSearchMode) return totalEntries;
+    return filteredGroups.reduce((sum, group) => sum + (group.items?.length ?? 0), 0);
+  }, [isSearchMode, totalEntries, filteredGroups]);
 
   const poweredOnItems: GrubPacItem[] = useMemo(
     () =>
@@ -351,7 +377,8 @@ export function useGrubPacsListState() {
     modalState,
     openModal,
     closeModal,
-    totalEntries,
+    totalEntries: displayedTotalEntries,
+    isSearchMode,
     refetchGrubPacs: refetch,
     refetchGroup,
     // Computed
@@ -360,11 +387,13 @@ export function useGrubPacsListState() {
     isPageLoading,
     isSearching,
     searchSuggestions: searchResults,
+    suspendedSearchSuggestions: suspendedSearchResults,
+    isSearchingSuspended,
     searchError,
+    refetchSearch,
     allItems,
     filteredGroups,
     poweredOnItems: finalPoweredOnItems,
     poweredOffItems,
   };
 }
-
