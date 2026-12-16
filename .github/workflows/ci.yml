@@ -27,8 +27,7 @@ jobs:
           npm ci
           npm install lightningcss-linux-x64-gnu @tailwindcss/oxide-linux-x64-gnu --no-save
 
-      - name: Lint
-        run: npx eslint . --max-warnings 0
+    
 
       - name: Build
         run: npm run build

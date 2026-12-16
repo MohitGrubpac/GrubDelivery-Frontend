@@ -431,12 +431,55 @@ export default function SuspendedGrubPacsList({ className = "" }: SuspendedGrubP
         }
     };
 
-    const handleConfirmActivate = async () => {
-        const ids = Array.from(modalTargetIds);
+    const fetchAllSuspendedIds = async (): Promise<string[]> => {
+    const ids = new Set<string>();
+    const LIMIT = 50;
+    const MAX_PAGES = 100;
+    let page = 1;
+
+    while (page <= MAX_PAGES) {
+        const params: Parameters<typeof grubpacService.getList>[0] = {
+            status: "suspended",
+            limit: LIMIT,
+            page,
+        };
+        if (activeFilters.restaurantAssigned) params.restaurant_assigned = "on";
+        if (activeFilters.vehicleAssigned) params.vehicle_assigned = "on";
+
+        const res = await grubpacService.getList(params);
+        if (!res.success || !res.data) {
+            throw new Error(res.error ?? "Failed to load all suspended GrubPacs.");
+        }
+
+        const flat: GrubPacListData = res.data;
+        const grouped = (flat as { groups?: Record<string, unknown> }).groups;
+        const batch: ApiGrubPac[] =
+            grouped && typeof grouped === "object"
+                ? flattenWrappedGroupRecord<ApiGrubPac>(grouped)
+                : ((flat as { boxes?: ApiGrubPac[] }).boxes ?? []);
+
+        batch.forEach((b) => ids.add(String(b.id)));
+        if (batch.length < LIMIT) break;
+        page += 1;
+    }
+
+    return Array.from(ids);
+};
+
+      const handleConfirmActivate = async () => {
         try {
-            const hasAssignment = isActivateAll ? filteredGrubPacs.some(g => restaurantById[g.id] && restaurantById[g.id] !== "Unassigned") : hasRestaurantAssignment;
+            const ids = isActivateAll ? await fetchAllSuspendedIds() : Array.from(modalTargetIds);
+            if (ids.length === 0) {
+                showError("No suspended GrubPacs found to activate.");
+                return;
+            }
+
+            const hasAssignment = isActivateAll
+                ? filteredGrubPacs.some(g => restaurantById[g.id] && restaurantById[g.id] !== "Unassigned")
+                : hasRestaurantAssignment;
+
             const res = await grubpacService.reactivate(
-                ids.length > 0 ? ids : undefined,
+                ids,
                 isActivateAll,
                 hasAssignment ? false : undefined
             );
@@ -445,10 +488,9 @@ export default function SuspendedGrubPacsList({ className = "" }: SuspendedGrubP
                 return;
             }
             if (isActivateAll) {
-                setGrubpacs([]);
-                setServerGroups([]);
                 setSelectedIds(new Set());
-                setTotalEntries(0);
+                // Reload from the server so the UI reflects what was really activated.
+                void fetchSuspended();
             } else {
                 setGrubpacs((prev) => prev.filter((g) => !modalTargetIds.has(g.id)));
                 setServerGroups((prev) =>
@@ -470,11 +512,16 @@ export default function SuspendedGrubPacsList({ className = "" }: SuspendedGrubP
         }
     };
 
-    const handleConfirmReassign = async () => {
-        const ids = Array.from(modalTargetIds);
+        const handleConfirmReassign = async () => {
         try {
+            const ids = isActivateAll ? await fetchAllSuspendedIds() : Array.from(modalTargetIds);
+            if (ids.length === 0) {
+                showError("No suspended GrubPacs found to activate.");
+                return;
+            }
+
             const res = await grubpacService.reactivate(
-                ids.length > 0 ? ids : undefined,
+                ids,
                 isActivateAll,
                 true
             );
@@ -483,10 +530,9 @@ export default function SuspendedGrubPacsList({ className = "" }: SuspendedGrubP
                 return;
             }
             if (isActivateAll) {
-                setGrubpacs([]);
-                setServerGroups([]);
                 setSelectedIds(new Set());
-                setTotalEntries(0);
+                // Reload from the server so the UI reflects what was really activated.
+                void fetchSuspended();
             } else {
                 setGrubpacs((prev) => prev.filter((g) => !modalTargetIds.has(g.id)));
                 setServerGroups((prev) =>
@@ -758,7 +804,7 @@ export default function SuspendedGrubPacsList({ className = "" }: SuspendedGrubP
                 hasRestaurantAssignment={isActivateAll ? filteredGrubPacs.some(g => restaurantById[g.id] && restaurantById[g.id] !== "Unassigned") : hasRestaurantAssignment}
                 loading={false}
                 isActivateAll={isActivateAll}
-                totalCount={filteredGrubPacs.length}
+                totalCount={isSearchMode ? filteredGrubPacs.length : totalEntries}
                 firstBoxName={filteredGrubPacs[0]?.name ?? ""}
             />
         </div>

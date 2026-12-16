@@ -8,6 +8,9 @@ import { useEmployeeData } from "./hooks/useEmployeeData";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { getContextualErrorMessage } from "@/lib/errors";
 import type { SuspendedEmployee } from "./types";
+import employeeService from "@/services/employees";
+import { isRestaurantsGroupedResponse, type ApiEmployee } from "@/types/domain/employees";
+import { flattenWrappedGroupRecord } from "@/lib/utils/groupedResponse";
 
 export default function SuspendedEmployeesScreen() {
   const [currentPage, setCurrentPage] = useState(1);
@@ -149,8 +152,52 @@ export default function SuspendedEmployeesScreen() {
     }
   };
 
+const fetchAllSuspendedEmployeeIds = async (): Promise<string[]> => {
+  const ids = new Set<string>();
+  const LIMIT = 50;
+  const MAX_PAGES = 100;
+  let page = 1;
+
+  while (page <= MAX_PAGES) {
+    const response = await employeeService.getList({
+      status: "suspended",
+      limit: LIMIT,
+      page,
+    });
+    if (!response.success || !response.data) {
+      throw new Error(response.error || "Failed to load all suspended employees");
+    }
+
+    const data = response.data;
+    const batch: ApiEmployee[] = isRestaurantsGroupedResponse(data)
+      ? flattenWrappedGroupRecord<ApiEmployee>(data.groups as Record<string, unknown>)
+      : ((data as { employees?: ApiEmployee[] }).employees ?? []);
+
+    batch.forEach((e) => ids.add(e.id));
+
+    if (batch.length < LIMIT) break;
+    page += 1;
+  }
+
+  return Array.from(ids);
+};
+
   const handleReassign = async () => {
-    const ids = isAllSelected ? employees.map((e) => e.id) : selectedEmployeeIds;
+    let ids: string[];
+   try {
+      ids = isAllSelected ? await fetchAllSuspendedEmployeeIds() : selectedEmployeeIds;
+    } catch (error) {
+      setStatusAlert({
+       variant: "error",
+        message: error instanceof Error ? error.message : "Could not load all suspended employees.",
+      });
+      return;
+    }
+
+    if (isAllSelected && ids.length === 0) {
+    setStatusAlert({ variant: "error", message: "No suspended employees found to reactivate." });
+    return;
+  }
     const result = await reactivateEmployees(ids, true, isAllSelected);
     if (result.success) {
       setStatusAlert({
@@ -176,8 +223,22 @@ export default function SuspendedEmployeesScreen() {
   };
 
   const handleActivateDirect = async () => {
-    const ids = isAllSelected ? employees.map((e) => e.id) : selectedEmployeeIds;
-    const result = await reactivateEmployees(ids, false, isAllSelected);
+   let ids: string[];
+    try {
+      ids = isAllSelected ? await fetchAllSuspendedEmployeeIds() : selectedEmployeeIds;
+   } catch (error) {
+      setStatusAlert({
+        variant: "error",
+       message: error instanceof Error ? error.message : "Could not load all suspended employees.",
+      });
+      return;
+    }
+
+    if (isAllSelected && ids.length === 0) {
+    setStatusAlert({ variant: "error", message: "No suspended employees found to reactivate." });
+    return;
+  }
+   const result = await reactivateEmployees(ids, false, isAllSelected);
     if (result.success) {
       setStatusAlert({
         variant: "success",
