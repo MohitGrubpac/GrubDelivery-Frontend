@@ -16,6 +16,7 @@ interface UseGrubPacsListHandlersProps {
   setOpenCheckPermissionsModal: (open: boolean) => void;
   setOpenEditBoxModal: (open: boolean) => void;
   refetchGrubPacs?: () => Promise<void>;
+  refetchSearch?: () => void | Promise<void>;
 }
 
 export function useGrubPacsListHandlers({
@@ -27,6 +28,7 @@ export function useGrubPacsListHandlers({
   setOpenCheckPermissionsModal,
   setOpenEditBoxModal,
   refetchGrubPacs,
+  refetchSearch,
 }: UseGrubPacsListHandlersProps) {
   const handleSelectAll = useCallback(
     (section: SectionType, checked: boolean, items: GrubPacItem[]): void => {
@@ -133,13 +135,16 @@ export function useGrubPacsListHandlers({
         "Boxes have been temporarily deactivated and will not be available for guest use."
       );
 
-      if (refetchGrubPacs) {
-        try {
-          await refetchGrubPacs();
-        } catch (refetchError) {
-          console.error("[grubpacs] Failed to refresh after suspension", refetchError);
-        }
+          // Refresh the list and the search together and wait for both, so the
+      // suspended box doesn't linger in stale search results.
+      try {
+        await Promise.all([refetchGrubPacs?.(), refetchSearch?.()]);
+      } catch (refetchError) {
+        console.error("[grubpacs] Failed to refresh after suspension", refetchError);
       }
+      // Keep the active search in sync so a freshly suspended box does not
+      // linger in the (stale) search results while the term is still set.
+      refetchSearch?.();
     } catch (error) {
       showError(getApiErrorMessage(error, "Failed to suspend boxes. Please try again."));
     }
@@ -148,6 +153,7 @@ export function useGrubPacsListHandlers({
     modalState.suspend.box,
     modalState.suspend.selectedIds,
     refetchGrubPacs,
+    refetchSearch,
     selected.poweredOff,
     selected.poweredOn,
     setSelected,
@@ -203,12 +209,10 @@ export function useGrubPacsListHandlers({
         "Boxes have been temporarily deactivated and will not be available for guest use."
       );
 
-      if (refetchGrubPacs) {
-        try {
-          await refetchGrubPacs();
-        } catch (refetchError) {
-          console.error("[grubpacs] Failed to refresh after suspension", refetchError);
-        }
+          try {
+        await Promise.all([refetchGrubPacs?.(), refetchSearch?.()]);
+      } catch (refetchError) {
+        console.error("[grubpacs] Failed to refresh after suspension", refetchError);
       }
     } catch (error) {
       showError(getApiErrorMessage(error, "Failed to suspend boxes. Please try again."));
@@ -217,6 +221,7 @@ export function useGrubPacsListHandlers({
     closeModal,
     modalState.boxRemoval.selected,
     refetchGrubPacs,
+    refetchSearch,
     selected.poweredOff,
     selected.poweredOn,
     setSelected,

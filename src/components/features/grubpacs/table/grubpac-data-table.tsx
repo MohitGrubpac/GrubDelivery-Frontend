@@ -525,66 +525,77 @@ function renderCell(
 		}
 
 case "battery": {
-  const { batteryPercent, powerStatus } = row;
-  
-  // If powered off, show ?? with tooltip
-  if (powerStatus === "off") {
-    return (
-      <div className="flex items-center justify-center py-[var(--gp-padding-l)]">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              className="inline-flex items-center justify-center px-[7px] rounded-full border font-[var(--gp-font-text)] font-normal cursor-default"
-              style={{
-                backgroundColor: "#EFF1F0",
-                borderColor: "#C1C7C4",
-                color: "#69726D",
-                fontSize: '14px',
-                lineHeight: '22px',
-              }}
-            >
-              ??
-            </span>
-          </TooltipTrigger>
-   <CustomTooltipContent side="bottom" sideOffset={4} align="center">
-  <TooltipText
-    title="Unable to reach the box"
-    subtitle="Check your connection"
-    titleClassName="!text-[#FE480B] font-semibold"
-  />
-</CustomTooltipContent>
-        </Tooltip>
-      </div>
-    );
-  }
-			
-			// Parse percentage and determine color
-			const percentValue = batteryPercent ? (typeof batteryPercent === 'string' ? parseInt(batteryPercent) : batteryPercent) : 0;
-			const isAbove50 = percentValue > 50;
+	const { batteryPercent, powerStatus } = row;
 
-			const batteryBgColor = isAbove50 ? "#DCECD4" : row.batteryStatus === "good" ? "#DCECD4" : row.batteryStatus === "warning" ? "#FFECD7" : row.batteryStatus === "critical" ? "#FFE3D9" : "#FFECD7";
-			const batteryBorderColor = isAbove50 ? "#5CA940" : row.batteryStatus === "good" ? "#5CA940" : row.batteryStatus === "warning" ? "#F4AD49" : row.batteryStatus === "critical" ? "#FE5720" : "#F4AD49";
-			const batteryTextColor = isAbove50 ? "#479F29" : row.batteryStatus === "good" ? "#479F29" : row.batteryStatus === "warning" ? "#F0A433" : row.batteryStatus === "critical" ? "#FE480B" : "#F0A433";
+	const parsedPercent =
+		batteryPercent === undefined || batteryPercent === null || batteryPercent === ""
+			? NaN
+			: typeof batteryPercent === "string"
+			? parseInt(batteryPercent, 10)
+			: batteryPercent;
+	const hasBattery = Number.isFinite(parsedPercent);
 
-			const displayText = batteryPercent ? `${batteryPercent}%` : "??";
+	// No battery value in the response: show ?? (with the unreachable tooltip only when the box is off)
+	if (!hasBattery) {
+		const unknownBadge = (
+			<span
+				className="inline-flex items-center justify-center px-[7px] rounded-full border font-[var(--gp-font-text)] font-normal cursor-default"
+				style={{
+					backgroundColor: "#EFF1F0",
+					borderColor: "#C1C7C4",
+					color: "#69726D",
+					fontSize: "14px",
+					lineHeight: "22px",
+				}}
+			>
+				??
+			</span>
+		);
 
-			return (
-				<div className="flex items-center justify-center py-[var(--gp-padding-l)]">
-					<span
-						className="inline-flex items-center justify-center px-[7px] rounded-full border font-[var(--gp-font-text)] font-normal"
-						style={{
-							backgroundColor: batteryBgColor,
-							borderColor: batteryBorderColor,
-							color: batteryTextColor,
-							fontSize: '14px',
-							lineHeight: '22px',
-						}}
-					>
-						{displayText}
-					</span>
-				</div>
-			);
-		}
+		return (
+			<div className="flex items-center justify-center py-[var(--gp-padding-l)]">
+				{powerStatus === "off" ? (
+					<Tooltip>
+						<TooltipTrigger asChild>{unknownBadge}</TooltipTrigger>
+						<CustomTooltipContent side="bottom" sideOffset={4} align="center">
+							<TooltipText
+								title="Unable to reach the box"
+								subtitle="Check your connection"
+								titleClassName="!text-[#FE480B] font-semibold"
+							/>
+						</CustomTooltipContent>
+					</Tooltip>
+				) : (
+					unknownBadge
+				)}
+			</div>
+		);
+	}
+
+	// Battery value available: always show the exact percentage
+	const isAbove50 = parsedPercent > 50;
+
+	const batteryBgColor = isAbove50 ? "#DCECD4" : row.batteryStatus === "good" ? "#DCECD4" : row.batteryStatus === "warning" ? "#FFECD7" : row.batteryStatus === "critical" ? "#FFE3D9" : "#FFECD7";
+	const batteryBorderColor = isAbove50 ? "#5CA940" : row.batteryStatus === "good" ? "#5CA940" : row.batteryStatus === "warning" ? "#F4AD49" : row.batteryStatus === "critical" ? "#FE5720" : "#F4AD49";
+	const batteryTextColor = isAbove50 ? "#479F29" : row.batteryStatus === "good" ? "#479F29" : row.batteryStatus === "warning" ? "#F0A433" : row.batteryStatus === "critical" ? "#FE480B" : "#F0A433";
+
+	return (
+		<div className="flex items-center justify-center py-[var(--gp-padding-l)]">
+			<span
+				className="inline-flex items-center justify-center px-[7px] rounded-full border font-[var(--gp-font-text)] font-normal"
+				style={{
+					backgroundColor: batteryBgColor,
+					borderColor: batteryBorderColor,
+					color: batteryTextColor,
+					fontSize: "14px",
+					lineHeight: "22px",
+				}}
+			>
+				{parsedPercent}%
+			</span>
+		</div>
+	);
+}
 
 		case "settings": {
 			const { ioniserStatus, zoneTemp } = row;

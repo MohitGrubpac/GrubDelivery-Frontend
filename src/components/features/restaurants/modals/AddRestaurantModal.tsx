@@ -22,7 +22,6 @@ const restaurantFormSchema = z
     state: z.string().min(1, "State is required").max(50, "State must be less than 50 characters"),
     city: z.string().min(1, "City is required").max(50, "City must be less than 50 characters"),
     line1: z.string().min(1, "Line 1 is required").max(255, "Line 1 must be less than 255 characters"),
-    // line2: z.string().max(255, "Line 2 must be less than 255 characters").optional(), // ← changed: no longer required
     line2: z.string().max(255, "Line 2 must be less than 255 characters").optional().or(z.literal("")),
     google_place_id: z.string().trim().optional().or(z.literal("")),
     status: z.enum(["active", "suspended"]),
@@ -124,10 +123,22 @@ export default function AddRestaurantModal({
     libraries: GOOGLE_MAP_LIBRARIES,
   });
 
+  // True when the map service can't be used (no key, or the script failed to load).
+  const isMapsUnavailable = !googleMapsApiKey || Boolean(mapsLoadError);
+
+  // Setup details go to the console for developers, never to the user-facing UI.
+  useEffect(() => {
+    if (!googleMapsApiKey) {
+      console.warn("[AddRestaurantModal] NEXT_PUBLIC_GOOGLE_MAPS_API_KEY is not set.");
+    } else if (mapsLoadError) {
+      console.warn("[AddRestaurantModal] Google Maps failed to load:", mapsLoadError);
+    }
+  }, [googleMapsApiKey, mapsLoadError]);
+
   const {
     register,
     handleSubmit,
-    formState: { errors, submitCount },
+    formState: { errors },
     watch,
     reset,
     setValue,
@@ -141,7 +152,7 @@ export default function AddRestaurantModal({
       state: restaurant?.state || "",
       city: restaurant?.city || "",
       line1: restaurant?.line_one || "",
-    line2: restaurant?.line_two || undefined,
+      line2: restaurant?.line_two || undefined,
       status: restaurant?.status?.toLowerCase() === "suspended" ? "suspended" : "active",
       location: restaurant?.address || "",
       google_place_id: restaurant?.google_place_id || "",
@@ -149,9 +160,6 @@ export default function AddRestaurantModal({
       longitude: restaurant?.longitude?.toString() || "",
     },
   });
-
-  useEffect(() => {
-  }, [errors]);
 
   const [focusedInput, setFocusedInput] = useState<string | null>(null);
   const [mapQuery, setMapQuery] = useState<string>(restaurant?.address || "");
@@ -382,7 +390,7 @@ export default function AddRestaurantModal({
         state: restaurant.state || "",
         city: restaurant.city || "",
         line1: restaurant.line_one || "",
-    line2: restaurant.line_two || undefined,
+        line2: restaurant.line_two || undefined,
         status: restaurant.status?.toLowerCase() === "suspended" ? "suspended" : "active",
         location: restaurant.address || "",
         google_place_id: restaurant.google_place_id || "",
@@ -408,20 +416,37 @@ export default function AddRestaurantModal({
       setFocusedInput(null);
     }
   }, [open, restaurant, reset]);
-const onFormSubmit = async (data: RestaurantFormData) => {
-  if (!loading) {
-    const cleaned = {
-      ...data,
-      line2: data.line2?.trim() || undefined,
-    };
-    onSubmit(cleaned);
-  }
-};
+
+  const onFormSubmit = async (data: RestaurantFormData) => {
+    if (!loading) {
+      const cleaned = {
+        ...data,
+        line2: data.line2?.trim() || undefined,
+      };
+      onSubmit(cleaned);
+    }
+  };
+
   const handleClose = () => {
     reset();
     setMapQuery("Delhi");
     setFocusedInput(null);
     onClose();
+  };
+
+  const locationInputStyle: React.CSSProperties = {
+    display: "flex",
+    height: "48px",
+    minWidth: "40px",
+    padding: "12px 16px",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: "12px",
+    alignSelf: "stretch",
+    width: "calc(100% - 24px)",
+    border: "none",
+    outline: "none",
+    fontSize: "14px",
   };
 
   return (
@@ -445,285 +470,260 @@ const onFormSubmit = async (data: RestaurantFormData) => {
             className="flex items-center text-[var(--color-neutral-secondary)] border border-[#E0E3E1] py-2 px-3 rounded-lg hover:text-[var(--color-neutral-secondary)] text-sm font-medium"
             onClick={handleClose}
           >
-
             <Icon name="arrow" className="w-5 h-5 mr-2 rotate-180 text-[#99A39D]" />
             <span className="text-[#99A39D]">GO BACK</span>
           </Button>
         </div>
 
-      <hr className="border-t border-[#E0E3E1] my-6 w-full" />
+        <hr className="border-t border-[#E0E3E1] my-6 w-full" />
 
-<div className="flex-1 flex flex-col min-h-0">
-
-        <h2 className="text-2xl font-semibold text-[var(--color-neutral-primary)] mb-2 mt-8">
-          Where&apos;s Your Business Operating?
-        </h2>
-        <p className="text-[var(--color-neutral-secondary)] text-lg font-normal">
-          {isEditMode
-            ? "Update your restaurant details to manage your Grubpacs efficiently."
-            : "Add your restaurant to start managing your Grubpacs efficiently."
-          }
-        </p>
-<form
-  id="restaurant-form"
-  onSubmit={handleSubmit(onFormSubmit)}
-  className="flex gap-8 mt-8 flex-1 min-h-0 mx-auto max-w-[1300px]"
->
-  <div className="flex gap-8 w-full min-h-0">
-            <div className="space-y-6 flex-1 overflow-y-auto pr-2 min-h-0 max-w-[750px]">
-              <FormField
-                name="name"
-                label="Restaurant name"
-                placeholder="Name your property"
-                register={register}
-                errors={errors}
-                focusedInput={focusedInput}
-                setFocusedInput={setFocusedInput}
-                maxLength={100}
-              />
-
-              <div>
-                <label className="block text-base text-[var(--color-neutral-secondary)] font-normal mb-4">
-                  Add the address
-                </label>
-                <div className="flex gap-2 mb-4">
-                  <FormField
-                    name="pincode"
-                    label=""
-                    placeholder="Pincode"
-                    register={register}
-                    errors={errors}
-                    focusedInput={focusedInput}
-                    setFocusedInput={setFocusedInput}
-                    width="w-1/3"
-                    className="!h-10"
-                    maxLength={6}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                      geocodeAddressFields({ pincode: e.target.value });
-                    }}
-                    onInput={(e: React.FormEvent<HTMLInputElement>) => {
-                      e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "");
-                    }}
-                  />
-                  <FormField
-                    name="state"
-                    label=""
-                    placeholder="State"
-                    register={register}
-                    errors={errors}
-                    focusedInput={focusedInput}
-                    setFocusedInput={setFocusedInput}
-                    width="w-1/3"
-                    className="!h-10"
-                    maxLength={50}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                      geocodeAddressFields({ state: e.target.value });
-                    }}
-                  />
-                  <FormField
-                    name="city"
-                    label=""
-                    placeholder="City"
-                    register={register}
-                    errors={errors}
-                    focusedInput={focusedInput}
-                    setFocusedInput={setFocusedInput}
-                    width="w-1/3"
-                    className="!h-10"
-                    maxLength={50}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                      geocodeAddressFields({ city: e.target.value });
-                    }}
-                  />
-                </div>
+        <div className="flex-1 flex flex-col min-h-0">
+          <h2 className="text-2xl font-semibold text-[var(--color-neutral-primary)] mb-2 mt-8">
+            Where&apos;s Your Business Operating?
+          </h2>
+          <p className="text-[var(--color-neutral-secondary)] text-lg font-normal">
+            {isEditMode
+              ? "Update your restaurant details to manage your Grubpacs efficiently."
+              : "Add your restaurant to start managing your Grubpacs efficiently."
+            }
+          </p>
+          <form
+            id="restaurant-form"
+            onSubmit={handleSubmit(onFormSubmit)}
+            className="flex gap-8 mt-8 flex-1 min-h-0 mx-auto max-w-[1300px]"
+          >
+            <div className="flex gap-8 w-full min-h-0">
+              <div className="space-y-6 flex-1 overflow-y-auto pr-2 min-h-0 max-w-[750px]">
                 <FormField
-                  name="line1"
-                  label=""
-                  placeholder="Line 1"
+                  name="name"
+                  label="Restaurant name"
+                  placeholder="Name your property"
                   register={register}
                   errors={errors}
                   focusedInput={focusedInput}
                   setFocusedInput={setFocusedInput}
-                  className="!h-10"
-                  maxLength={255}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                    geocodeAddressFields({ line1: e.target.value });
-                  }}
+                  maxLength={100}
                 />
-                <div className="h-4"></div>
-                {/* line2 is optional, no geocode trigger needed */}
-                <FormField
-                  name="line2"
-                  label=""
-                  placeholder="Line 2 (optional)"
-                  register={register}
-                  errors={errors}
-                  focusedInput={focusedInput}
-                  setFocusedInput={setFocusedInput}
-                  className="!h-10"
-                  maxLength={255}
-                />
-              </div>
 
-              <div>
-                <label className="block text-base text-[var(--color-neutral-secondary)] font-normal mb-4">
-                  Status
-                </label>
-                <div className="flex text-lg gap-6 text-[var(--color-neutral-secondary)] mt-1">
-                  <Radio
-                    checked={status === "active"}
-                    onChange={() => setValue("status", "active")}
-                    label="Active"
-                    name="status"
-                    value="active"
-                    variant="default"
+                <div>
+                  <label className="block text-base text-[var(--color-neutral-secondary)] font-normal mb-4">
+                    Add the address
+                  </label>
+                  <div className="flex gap-2 mb-4">
+                    <FormField
+                      name="pincode"
+                      label=""
+                      placeholder="Pincode"
+                      register={register}
+                      errors={errors}
+                      focusedInput={focusedInput}
+                      setFocusedInput={setFocusedInput}
+                      width="w-1/3"
+                      className="!h-10"
+                      maxLength={6}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        geocodeAddressFields({ pincode: e.target.value });
+                      }}
+                      onInput={(e: React.FormEvent<HTMLInputElement>) => {
+                        e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "");
+                      }}
+                    />
+                    <FormField
+                      name="state"
+                      label=""
+                      placeholder="State"
+                      register={register}
+                      errors={errors}
+                      focusedInput={focusedInput}
+                      setFocusedInput={setFocusedInput}
+                      width="w-1/3"
+                      className="!h-10"
+                      maxLength={50}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        geocodeAddressFields({ state: e.target.value });
+                      }}
+                    />
+                    <FormField
+                      name="city"
+                      label=""
+                      placeholder="City"
+                      register={register}
+                      errors={errors}
+                      focusedInput={focusedInput}
+                      setFocusedInput={setFocusedInput}
+                      width="w-1/3"
+                      className="!h-10"
+                      maxLength={50}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        geocodeAddressFields({ city: e.target.value });
+                      }}
+                    />
+                  </div>
+                  <FormField
+                    name="line1"
+                    label=""
+                    placeholder="Line 1"
+                    register={register}
+                    errors={errors}
+                    focusedInput={focusedInput}
+                    setFocusedInput={setFocusedInput}
+                    className="!h-10"
+                    maxLength={255}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                      geocodeAddressFields({ line1: e.target.value });
+                    }}
                   />
-                  <Radio
-                    checked={status === "suspended"}
-                    onChange={() => setValue("status", "suspended")}
-                    label="Suspended"
-                    name="status"
-                    value="suspended"
-                    variant="default"
+                  <div className="h-4"></div>
+                  {/* line2 is optional, no geocode trigger needed */}
+                  <FormField
+                    name="line2"
+                    label=""
+                    placeholder="Line 2 (optional)"
+                    register={register}
+                    errors={errors}
+                    focusedInput={focusedInput}
+                    setFocusedInput={setFocusedInput}
+                    className="!h-10"
+                    maxLength={255}
                   />
                 </div>
-              </div>
-            </div>
 
-            <div className="flex flex-col justify-start gap-4 shrink-0">
-              <div ref={mapsRef} className="hidden" aria-hidden="true" />
-              <div
-                className="relative shadow-lg"
-                style={{ width: '500px', height: '484px', borderRadius: '16px', overflow: 'hidden' }}
-              >
-                {isMapsLoaded ? (
-                  <Autocomplete
-                    onLoad={(autocomplete) => {
-                      autocompleteRef.current = autocomplete;
-                    }}
-                    onPlaceChanged={() => {
-                      if (autocompleteRef.current) {
-                        const place = autocompleteRef.current.getPlace();
-                        applyPlaceSelection(place);
-                      }
-                    }}
-                    options={{ fields: ["place_id", "formatted_address"] }}
-                  >
+                <div>
+                  <label className="block text-base text-[var(--color-neutral-secondary)] font-normal mb-4">
+                    Status
+                  </label>
+                  <div className="flex text-lg gap-6 text-[var(--color-neutral-secondary)] mt-1">
+                    <Radio
+                      checked={status === "active"}
+                      onChange={() => setValue("status", "active")}
+                      label="Active"
+                      name="status"
+                      value="active"
+                      variant="default"
+                    />
+                    <Radio
+                      checked={status === "suspended"}
+                      onChange={() => setValue("status", "suspended")}
+                      label="Suspended"
+                      name="status"
+                      value="suspended"
+                      variant="default"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-start gap-4 shrink-0">
+                <div ref={mapsRef} className="hidden" aria-hidden="true" />
+                <div
+                  className="relative shadow-lg"
+                  style={{ width: "500px", height: "484px", borderRadius: "16px", overflow: "hidden" }}
+                >
+                  {isMapsLoaded ? (
+                    <Autocomplete
+                      onLoad={(autocomplete) => {
+                        autocompleteRef.current = autocomplete;
+                      }}
+                      onPlaceChanged={() => {
+                        if (autocompleteRef.current) {
+                          const place = autocompleteRef.current.getPlace();
+                          applyPlaceSelection(place);
+                        }
+                      }}
+                      options={{ fields: ["place_id", "formatted_address"] }}
+                    >
+                      <input
+                        id="restaurant-location"
+                        name="location"
+                        ref={locationInputRef}
+                        type="text"
+                        placeholder="Add location"
+                        className="absolute top-3 left-3 right-3 z-10 bg-white rounded-lg shadow-sm"
+                        value={location}
+                        onChange={(e) => handleLocationChange(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                          }
+                        }}
+                        disabled={isMapsUnavailable}
+                        style={locationInputStyle}
+                      />
+                    </Autocomplete>
+                  ) : (
                     <input
                       id="restaurant-location"
                       name="location"
-                      ref={locationInputRef}
                       type="text"
-                      placeholder="Add location"
+                      placeholder={isMapsUnavailable ? "Location search unavailable" : "Loading Maps..."}
                       className="absolute top-3 left-3 right-3 z-10 bg-white rounded-lg shadow-sm"
-                      value={location}
-                      onChange={(e) => handleLocationChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                        }
-                      }}
-                      disabled={!googleMapsApiKey || Boolean(mapsLoadError)}
-                      style={{
-                        display: 'flex',
-                        height: '48px',
-                        minWidth: '40px',
-                        padding: '12px 16px',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        gap: '12px',
-                        alignSelf: 'stretch',
-                        width: 'calc(100% - 24px)',
-                        border: 'none',
-                        outline: 'none',
-                        fontSize: '14px'
-                      }}
+                      disabled={true}
+                      style={locationInputStyle}
                     />
-                  </Autocomplete>
-                ) : (
-                  <input
-                    id="restaurant-location"
-                    name="location"
-                    type="text"
-                    placeholder="Loading Maps..."
-                    className="absolute top-3 left-3 right-3 z-10 bg-white rounded-lg shadow-sm"
-                    disabled={true}
-                    style={{
-                      display: 'flex',
-                      height: '48px',
-                      minWidth: '40px',
-                      padding: '12px 16px',
-                      justifyContent: 'center',
-                      alignItems: 'center',
-                      gap: '12px',
-                      alignSelf: 'stretch',
-                      width: 'calc(100% - 24px)',
-                      border: 'none',
-                      outline: 'none',
-                      fontSize: '14px'
-                    }}
-                  />
-                )}
-                {isMapsLoaded ? (
-                  <GoogleMap
-                    mapContainerStyle={{ width: '100%', height: '100%' }}
-                    center={center}
-                    zoom={latitude && longitude ? 15 : 13}
-                    onLoad={onMapLoad}
-                    onUnmount={onMapUnmount}
-                    onClick={handleMapClick}
-                    options={{
-                      disableDefaultUI: false,
-                      zoomControl: true,
-                      streetViewControl: false,
-                      mapTypeControl: false,
-                      fullscreenControl: false,
-                    }}
-                  >
-                    {latitude && longitude && (
-                      <MarkerF
-                        position={{ lat: Number(latitude), lng: Number(longitude) }}
-                        draggable={true}
-                        onDragEnd={(e) => {
-                          if (e.latLng) {
-                            handleMapClick({ latLng: e.latLng } as google.maps.MapMouseEvent);
-                          }
-                        }}
-                      />
-                    )}
-                  </GoogleMap>
-                ) : (
-                  <div className="w-full h-full bg-gray-100 flex items-center justify-center">
-                    <p className="text-[var(--color-neutral-secondary)]">Loading Map...</p>
-                  </div>
+                  )}
+                  {isMapsLoaded ? (
+                    <GoogleMap
+                      mapContainerStyle={{ width: "100%", height: "100%" }}
+                      center={center}
+                      zoom={latitude && longitude ? 15 : 13}
+                      onLoad={onMapLoad}
+                      onUnmount={onMapUnmount}
+                      onClick={handleMapClick}
+                      options={{
+                        disableDefaultUI: false,
+                        zoomControl: true,
+                        streetViewControl: false,
+                        mapTypeControl: false,
+                        fullscreenControl: false,
+                      }}
+                    >
+                      {latitude && longitude && (
+                        <MarkerF
+                          position={{ lat: Number(latitude), lng: Number(longitude) }}
+                          draggable={true}
+                          onDragEnd={(e) => {
+                            if (e.latLng) {
+                              handleMapClick({ latLng: e.latLng } as google.maps.MapMouseEvent);
+                            }
+                          }}
+                        />
+                      )}
+                    </GoogleMap>
+                  ) : (
+                    <div className="w-full h-full bg-gray-100 flex items-center justify-center">
+                      <p className="px-6 text-center text-[var(--color-neutral-secondary)]">
+                        {isMapsUnavailable
+                          ? "Map is unavailable. Enter the address manually."
+                          : "Loading Map..."}
+                      </p>
+                    </div>
+                  )}
+                </div>
+                {isMapsUnavailable && (
+                  <p className="max-w-[500px] text-sm text-[var(--color-neutral-secondary)]">
+                    Location search is unavailable right now. You can still enter the address
+                    details on the left and save. The map pin is optional.
+                  </p>
                 )}
               </div>
-              {(!googleMapsApiKey || mapsLoadError) && (
-                <p className="max-w-[500px] text-sm text-[var(--color-neutral-secondary)]">
-                  Add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY to enable location search and place capture.
-                </p>
-              )}
-           
             </div>
-      
+          </form>
+          <div className="sticky bottom-0 bg-white pt-4 pb-2 border-t border-[#E0E3E1] flex justify-end">
+            <Button
+              type="submit"
+              form="restaurant-form"
+              variant="primary"
+              appearance="solid"
+              state="press"
+              disabled={loading}
+              className="px-6 py-2 rounded-lg font-medium duration-200 !text-base flex items-center gap-2 h-[40px] group"
+            >
+              <FiCheck className="w-5 h-5" />
+              <span className="group-hover:underline uppercase">
+                {isEditMode ? "SAVE CHANGES" : "SAVE DETAILS"}
+              </span>
+            </Button>
           </div>
-        </form>
-              <div className="sticky bottom-0 bg-white pt-4 pb-2 border-t border-[#E0E3E1] flex justify-end">
-  <Button
-    type="submit"
-    form="restaurant-form"
-    variant="primary"
-    appearance="solid"
-    state="press"
-    disabled={loading}
-    className="px-6 py-2 rounded-lg font-medium duration-200 !text-base flex items-center gap-2 h-[40px] group"
-  >
-    <FiCheck className="w-5 h-5" />
-    <span className="group-hover:underline uppercase">
-      {isEditMode ? "SAVE CHANGES" : "SAVE DETAILS"}
-    </span>
-  </Button>
-</div>
         </div>
       </div>
     </FullPageModal>

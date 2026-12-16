@@ -5,7 +5,9 @@ export type EmptyStateType =
   | "ungrouped-powered-off" 
   | "grouped-restaurant" 
   | "grouped-restaurant-offline"
-  | "grouped-unassigned";
+  
+  | "grouped-unassigned"
+  | "search-no-results";
 
 export interface GrubPacEmptyStateProps {
   type: EmptyStateType;
@@ -18,6 +20,7 @@ const EMPTY_STATE_MESSAGES: Record<EmptyStateType, string> = {
   "grouped-restaurant": "No box assigned to this restaurant",
   "grouped-restaurant-offline": "No offline boxes found for this restaurant",
   "grouped-unassigned": "No box left without a restaurant! :)",
+  "search-no-results": "No results found. Try a different ID or name.",
 };
 
 export function GrubPacEmptyState({ type, className }: GrubPacEmptyStateProps) {
