@@ -351,14 +351,18 @@ export default function GrubPacsListScreen() {
     isPageLoading,
     isSearching,
     searchSuggestions,
+    suspendedSearchSuggestions,
+    isSearchingSuspended,
     searchError,
     allItems,
     filteredGroups,
     poweredOnItems,
     poweredOffItems,
     totalEntries,
+    isSearchMode,
     refetchGrubPacs,
     refetchGroup,
+    refetchSearch,
   } = useGrubPacsListState();
 
   const {
@@ -390,6 +394,7 @@ export default function GrubPacsListScreen() {
     setOpenCheckPermissionsModal,
     setOpenEditBoxModal,
     refetchGrubPacs,
+    refetchSearch,
   });
 
   const router = useRouter();
@@ -812,6 +817,13 @@ export default function GrubPacsListScreen() {
   );
 
   const showSearchDropdown = isSearchFocused && searchTerm.trim().length > 0;
+
+  const dropdownResults = [
+  ...searchSuggestions.map((item) => ({ item, suspended: false })),
+  ...suspendedSearchSuggestions
+    .filter((s) => !searchSuggestions.some((a) => String(a.id) === String(s.id)))
+    .map((item) => ({ item, suspended: true })),
+].slice(0, 8);
 
   const poweredOnGroup = filteredGroups.find((group) => {
     const key = String((group as { groupTableKey?: string }).groupTableKey ?? "").toLowerCase();
@@ -1349,31 +1361,42 @@ export default function GrubPacsListScreen() {
               onFocus={() => setIsSearchFocused(true)}
               onBlur={() => setTimeout(() => setIsSearchFocused(false), 150)}
             />
-            {showSearchDropdown && !isSearching && (
+            {showSearchDropdown && !isSearching && !isSearchingSuspended && (
               <div className="absolute left-0 right-0 mt-2 overflow-hidden rounded-lg border border-[var(--color-stroke-neutral)] bg-white shadow-lg z-50">
                 {searchError ? (
                   <div className="px-4 py-3 text-sm text-red-500">Search failed. Please try again.</div>
-                ) : searchSuggestions.length === 0 ? (
+                ) : dropdownResults.length === 0 ? (
                   <div className="px-4 py-3 text-sm text-[var(--color-neutral-secondary)]">No grubpacs found</div>
                 ) : (
-                  searchSuggestions.slice(0, 6).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="w-full px-4 py-3 flex flex-col items-start justify-center gap-0.5 text-left hover:bg-[var(--color-neutral-secondary-bg)] focus:bg-[var(--color-neutral-secondary-bg)] focus:outline-none border-b border-b-[var(--color-stroke-neutral)] last:border-b-0 transition-colors"
-                      onMouseDown={() => {
-                        handleSearchSuggestionSelect(item);
-                        setIsSearchFocused(false);
-                      }}
-                    >
-                      <div className="w-full text-base font-medium text-[#37493F]">
-                        {highlightMatch(item.name, searchTerm)}
-                      </div>
-                      <div className="w-full text-sm text-[#7E8982]">
-                        #{item.box_display_id || item.box_id || "-"}
-                      </div>
-                    </button>
-                  ))
+                 dropdownResults.map(({ item, suspended }) => (
+  <button
+    key={`${suspended ? "s" : "a"}-${item.id}`}
+    type="button"
+    className="w-full px-4 py-3 flex flex-col items-start justify-center gap-0.5 text-left hover:bg-[var(--color-neutral-secondary-bg)] focus:bg-[var(--color-neutral-secondary-bg)] focus:outline-none border-b border-b-[var(--color-stroke-neutral)] last:border-b-0 transition-colors"
+    onMouseDown={() => {
+      if (suspended) {
+        router.push(`/grubpacs/suspended/details?id=${encodeURIComponent(String(item.id))}`);
+      } else {
+        handleSearchSuggestionSelect(item);
+      }
+      setIsSearchFocused(false);
+    }}
+  >
+    <div className="w-full flex items-center justify-between gap-2">
+      <span className="text-base font-medium text-[#37493F] truncate">
+        {highlightMatch(item.name, searchTerm)}
+      </span>
+      {suspended && (
+        <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[#fff0e6] text-[#cb3301] border border-[#ffc5a3]">
+          Suspended
+        </span>
+      )}
+    </div>
+    <div className="w-full text-sm text-[#7E8982]">
+      #{item.box_display_id || item.box_id || "-"}
+    </div>
+  </button>
+))
                 )}
               </div>
             )}
@@ -1578,7 +1601,7 @@ export default function GrubPacsListScreen() {
                       )}
                       </>
                     ) : (
-                      <GrubPacEmptyState type="ungrouped-powered-on" />
+                      <GrubPacEmptyState type={isSearchMode ? "search-no-results" : "ungrouped-powered-on"} />
                     )}
                   </div>
                 )}
@@ -1737,7 +1760,7 @@ export default function GrubPacsListScreen() {
                       )}
                       </>
                     ) : (
-                      <GrubPacEmptyState type="ungrouped-powered-off" />
+                      <GrubPacEmptyState type={isSearchMode ? "search-no-results" : "ungrouped-powered-off"} />
                     )}
                   </div>
                 )}
@@ -1899,6 +1922,7 @@ export default function GrubPacsListScreen() {
         onCloseEditModalAction={() => {
           setOpenEditBoxModal(false);
           setEditingGrubPac(null);
+          setIsSearchFocused(false);
         }}
         grubpacId={editingGrubPac ? String(editingGrubPac.id) : ""}
         initialName={editingGrubPac?.name ?? ""}
@@ -1908,7 +1932,9 @@ export default function GrubPacsListScreen() {
         initialAccessMode={editingGrubPac?.accessMode}
         initialBlockedEmployeeIds={editingGrubPac?.blockedEmployeeIds ?? []}
         initialBlockedCount={editingGrubPac?.permissionsBlockedCount}
-        onUpdatedAction={refetchGrubPacs}
+        onUpdatedAction={async () => {
+        await Promise.all([refetchGrubPacs?.(), refetchSearch?.()]);
+    }}
       />
       </div>
       </div>

@@ -352,6 +352,32 @@ export default function SuspendedRestaurantsList({ className = "" }: SuspendedRe
     setSelectedIds(new Set());
   };
 
+  const fetchAllSuspendedRestaurantIds = async (): Promise<string[]> => {
+  const ids = new Set<string>();
+  const LIMIT = 50;
+  const MAX_PAGES = 100;
+  let page = 1;
+
+  while (page <= MAX_PAGES) {
+    const response = await foodService.getRestaurants({
+      status: "suspended",
+      limit: LIMIT,
+      page,
+    });
+    if (!response.success || !response.data?.restaurants) {
+      throw new Error(response.error || "Failed to load all suspended restaurants");
+    }
+
+    const batch = response.data.restaurants;
+    batch.forEach((r: RestaurantData) => ids.add(r.id));
+
+    if (batch.length < LIMIT) break;
+    page += 1;
+  }
+
+  return Array.from(ids);
+};
+
   // Modal handlers
   const handleReactivateConfirm = async (reassign: boolean) => {
     if (!isActivateAll && activatingRestaurantIds.length === 0) {
@@ -362,15 +388,20 @@ export default function SuspendedRestaurantsList({ className = "" }: SuspendedRe
     setIsReactivating(true);
 
     try {
-    const idsToReactivate = isActivateAll
-  ? restaurants.map((r) => r.id)
-  : activatingRestaurantIds;
+        const idsToReactivate = isActivateAll
+        ? await fetchAllSuspendedRestaurantIds()
+        : activatingRestaurantIds;
 
-const response = await foodService.reactivateRestaurants({
-  ids: idsToReactivate,
-  reactivate_employees: reassign,
-  reactivate_boxes: reassign,
-});
+      if (idsToReactivate.length === 0) {
+        showError("No suspended restaurants to reactivate.");
+        return;
+      }
+
+      const response = await foodService.reactivateRestaurants({
+        ids: idsToReactivate,
+        reactivate_employees: reassign,
+        reactivate_boxes: reassign,
+      });
 
       if (response.success) {
         showSuccess("Reactivated", `${isActivateAll || activatingRestaurantIds.length > 1 ? 'Restaurants' : 'Restaurant'} reactivated successfully.`);

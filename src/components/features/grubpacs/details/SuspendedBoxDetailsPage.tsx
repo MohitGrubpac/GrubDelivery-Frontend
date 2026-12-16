@@ -71,6 +71,7 @@ export default function SuspendedBoxDetailsPage({ boxId }: SuspendedBoxDetailsPa
 
   const [suspendedBoxes, setSuspendedBoxes] = useState<SuspendedGrubPacItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [detailsLoading, setDetailsLoading] = useState(Boolean(boxId));
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [activateOpen, setActivateOpen] = useState(false);
@@ -82,31 +83,58 @@ export default function SuspendedBoxDetailsPage({ boxId }: SuspendedBoxDetailsPa
     async function load() {
       setIsLoading(true);
       try {
-        const res = await grubpacService.getList({
-          status: "suspended",
-          limit: 50,
-        });
-        if (res.success && res.data) {
+        // Walk the suspended pages (bounded) so boxes beyond page one — e.g.
+        // row 51 of 52 — are present in the sidebar after a reload.
+        const targetId = String(boxId ?? "").trim();
+        const collected: ApiGrubPac[] = [];
+        const PAGE_SIZE = 50;
+        const MAX_PAGES = 20;
+        let page = 1;
+        let lastPage = 1;
+
+        do {
+          const res = await grubpacService.getList({
+            status: "suspended",
+            limit: PAGE_SIZE,
+            page,
+          });
+          if (!res.success || !res.data) {
+            if (page === 1 && res.error) {
+              showError(res.error);
+            }
+            break;
+          }
+
           const flat: GrubPacListData = res.data;
           const grouped = (flat as { groups?: Record<string, unknown> }).groups;
+          const pageItems: ApiGrubPac[] =
+            grouped && typeof grouped === "object"
+              ? flattenWrappedGroupRecord<ApiGrubPac>(grouped)
+              : ((flat as { boxes?: ApiGrubPac[] }).boxes ?? []);
+          collected.push(...pageItems);
 
-          if (grouped && typeof grouped === "object") {
-            const items = flattenWrappedGroupRecord<ApiGrubPac>(grouped).map((item) =>
-              apiGrubPacToSuspendedItem(item),
-            );
-            setSuspendedBoxes(items);
-          } else {
-            const items = ((flat as { boxes?: ApiGrubPac[] }).boxes ?? []).map((item) =>
-              apiGrubPacToSuspendedItem(item),
-            );
-            setSuspendedBoxes(items);
+          const pagination = (res.pagination ?? {}) as { last_page?: number };
+          lastPage =
+            typeof pagination.last_page === "number" && pagination.last_page > 0
+              ? pagination.last_page
+              : pageItems.length < PAGE_SIZE
+                ? page
+                : page + 1;
+
+          if (targetId && pageItems.some((item) => String(item.id) === targetId)) {
+            break;
           }
-        } else {
-          setSuspendedBoxes([]);
-          if (res.error) {
-            showError(res.error);
-          }
-        }
+          page += 1;
+        } while (page <= lastPage && page <= MAX_PAGES);
+
+        const items = collected.map((item) => apiGrubPacToSuspendedItem(item));
+        // Merge instead of overwriting: the per-id details request may have
+        // already resolved and must not be dropped by this list response.
+        setSuspendedBoxes((prev) => {
+          const pageIds = new Set(items.map((item) => String(item.id)));
+          const detailOnly = prev.filter((item) => !pageIds.has(String(item.id)));
+          return [...items, ...detailOnly];
+        });
       } catch (error) {
         console.error("[SuspendedBoxDetailsPage] load failed:", error);
         showError("Failed to load suspended GrubPacs.");
@@ -115,21 +143,32 @@ export default function SuspendedBoxDetailsPage({ boxId }: SuspendedBoxDetailsPa
       }
     }
     void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+    useEffect(() => {
     const targetId = String(boxId ?? "").trim();
-    if (!targetId) return;
+    if (!targetId) {
+      setDetailsLoading(false);
+      return;
+    }
 
     let cancelled = false;
     void (async () => {
-      const response = await grubpacService.getDetails(targetId);
-      if (cancelled || !response.success || !response.data) return;
-      const item = apiGrubPacToSuspendedItem(response.data);
-      setSuspendedBoxes((prev) => {
-        const without = prev.filter((box) => String(box.id) !== String(item.id));
-        return [item, ...without];
-      });
+      setDetailsLoading(true);
+      try {
+        const response = await grubpacService.getDetails(targetId);
+        if (cancelled || !response.success || !response.data) return;
+        const item = apiGrubPacToSuspendedItem(response.data);
+        setSuspendedBoxes((prev) => {
+          const without = prev.filter((box) => String(box.id) !== String(item.id));
+          return [item, ...without];
+        });
+      } catch (error) {
+        console.error("[SuspendedBoxDetailsPage] details failed:", error);
+      } finally {
+        if (!cancelled) setDetailsLoading(false);
+      }
     })();
 
     return () => {
@@ -151,7 +190,7 @@ export default function SuspendedBoxDetailsPage({ boxId }: SuspendedBoxDetailsPa
     ? suspendedBoxes.find((b) => String(b.id) === boxId)
     : suspendedBoxes[0];
 
-  if (isLoading) {
+  if (!selectedBox && (isLoading || detailsLoading)) {
     return <SuspendedDetailsSkeleton />;
   }
 
